@@ -131,10 +131,17 @@ async function parseJson(res: Response) {
   return data;
 }
 
-export async function fetchPollInboxBackend(): Promise<{
+export type PollDrainMode = 'fast' | 'classic';
+
+export type PollCapacitySettings = {
   poll_inbox_backend: PollInboxBackend;
+  poll_drain_mode: PollDrainMode;
   redis_configured: boolean;
-}> {
+  drain_batch_size?: number;
+  drain_worker_ms?: number;
+};
+
+export async function fetchPollInboxBackend(): Promise<PollCapacitySettings> {
   const res = await fetch(`${apiBase()}/api/web-polls/inbox-backend`, {
     headers: { ...authHeaders(), Accept: 'application/json' },
   });
@@ -147,7 +154,16 @@ export async function setPollInboxBackend(backend: PollInboxBackend) {
     headers: { ...authHeaders(), 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ poll_inbox_backend: backend }),
   });
-  return parseJson(res);
+  return parseJson(res) as Promise<PollCapacitySettings>;
+}
+
+export async function setPollDrainMode(mode: PollDrainMode) {
+  const res = await fetch(`${apiBase()}/api/web-polls/inbox-backend`, {
+    method: 'PUT',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ poll_drain_mode: mode }),
+  });
+  return parseJson(res) as Promise<PollCapacitySettings>;
 }
 
 export async function fetchWebPollOverview(eventId: string): Promise<WebPollOverview> {

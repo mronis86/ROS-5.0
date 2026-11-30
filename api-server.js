@@ -184,8 +184,10 @@ const {
   getPollOverview: getWebPollOverview,
   rotatePollSessionToken: rotateWebPollSessionToken,
   getPublicEventPolls: getWebPublicEventPolls,
-  getPollInboxBackend,
   setPollInboxBackend,
+  getPollCapacitySettings,
+  setPollDrainMode,
+  startWebPollDrainWorker,
   redisConfigured: webPollsRedisConfigured,
   clientIp: webPollsClientIp,
 } = require('./lib/web-polls');
@@ -7999,26 +8001,31 @@ app.post('/api/web-qa/public/:token/questions', async (req, res) => {
 app.get('/api/web-polls/inbox-backend', async (req, res) => {
   try {
     await ensureWebPollsSchema(pool);
-    const backend = await getPollInboxBackend(pool);
-    res.json({
-      poll_inbox_backend: backend,
-      redis_configured: webPollsRedisConfigured(),
-    });
+    const settings = await getPollCapacitySettings(pool);
+    res.json(settings);
   } catch (error) {
     console.error('[web-polls] get inbox backend', error);
-    res.status(500).json({ error: error.message || 'Failed to load inbox backend' });
+    res.status(500).json({ error: error.message || 'Failed to load poll capacity settings' });
   }
 });
 
 app.put('/api/web-polls/inbox-backend', async (req, res) => {
   try {
     await ensureWebPollsSchema(pool);
-    const next = await setPollInboxBackend(pool, req.body?.poll_inbox_backend ?? req.body?.backend);
+    const body = req.body || {};
+    let next = null;
+    if (body.poll_drain_mode != null || body.drain_mode != null) {
+      next = await setPollDrainMode(pool, body.poll_drain_mode ?? body.drain_mode);
+    }
+    if (body.poll_inbox_backend != null || body.backend != null) {
+      next = await setPollInboxBackend(pool, body.poll_inbox_backend ?? body.backend);
+    }
+    if (!next) next = await getPollCapacitySettings(pool);
     res.json(next);
   } catch (error) {
     const status = error.status || 500;
     if (status >= 500) console.error('[web-polls] set inbox backend', error);
-    res.status(status).json({ error: error.message || 'Failed to set inbox backend' });
+    res.status(status).json({ error: error.message || 'Failed to set poll capacity settings' });
   }
 });
 
@@ -13764,6 +13771,13 @@ server.listen(PORT, '0.0.0.0', async () => {
       console.log('✅ event_web_qa tables synced');
     } catch (err) {
       console.warn('⚠️ event_web_qa sync skipped:', err.message || err);
+    }
+    try {
+      await ensureWebPollsSchema(pool);
+      startWebPollDrainWorker(pool);
+      console.log('✅ event_web_polls tables synced + drain worker');
+    } catch (err) {
+      console.warn('⚠️ event_web_polls sync skipped:', err.message || err);
     }
     try {
       await runCueCardsSyncTables(pool);

@@ -7,7 +7,9 @@ import { isSentryWebConfigured } from '../lib/sentry';
 import { ROS_APP_VERSION } from '../lib/rosVersion';
 import {
   fetchPollInboxBackend,
+  setPollDrainMode,
   setPollInboxBackend,
+  type PollDrainMode,
   type PollInboxBackend,
 } from '../lib/webPolls';
 import { GOOGLE_APPS_SCRIPT_BACKUP_SOURCE } from '../lib/google-apps-script-backup';
@@ -616,6 +618,8 @@ export default function AdminPage() {
   const [platformError, setPlatformError] = useState<string | null>(null);
   const [healthUrlCopied, setHealthUrlCopied] = useState(false);
   const [pollInboxBackend, setPollInboxBackendState] = useState<PollInboxBackend>('neon');
+  const [pollDrainMode, setPollDrainModeState] = useState<PollDrainMode>('fast');
+  const [pollDrainBatchSize, setPollDrainBatchSize] = useState(400);
   const [pollInboxRedisConfigured, setPollInboxRedisConfigured] = useState(false);
   const [pollInboxLoading, setPollInboxLoading] = useState(false);
   const [pollInboxSaving, setPollInboxSaving] = useState(false);
@@ -1237,15 +1241,28 @@ export default function AdminPage() {
     }
   }, [lockAdminSession]);
 
+  const applyPollCapacity = (data: {
+    poll_inbox_backend?: string;
+    poll_drain_mode?: string;
+    redis_configured?: boolean;
+    drain_batch_size?: number;
+  }) => {
+    setPollInboxBackendState(data.poll_inbox_backend === 'redis' ? 'redis' : 'neon');
+    setPollDrainModeState(data.poll_drain_mode === 'classic' ? 'classic' : 'fast');
+    setPollInboxRedisConfigured(data.redis_configured === true);
+    if (typeof data.drain_batch_size === 'number' && data.drain_batch_size > 0) {
+      setPollDrainBatchSize(data.drain_batch_size);
+    }
+  };
+
   const loadPollInboxBackend = useCallback(async () => {
     setPollInboxLoading(true);
     setPollInboxError(null);
     try {
       const data = await fetchPollInboxBackend();
-      setPollInboxBackendState(data.poll_inbox_backend === 'redis' ? 'redis' : 'neon');
-      setPollInboxRedisConfigured(data.redis_configured === true);
+      applyPollCapacity(data);
     } catch (e) {
-      setPollInboxError(e instanceof Error ? e.message : 'Failed to load poll inbox setting');
+      setPollInboxError(e instanceof Error ? e.message : 'Failed to load poll capacity settings');
     } finally {
       setPollInboxLoading(false);
     }
@@ -1256,10 +1273,22 @@ export default function AdminPage() {
     setPollInboxError(null);
     try {
       const data = await setPollInboxBackend(backend);
-      setPollInboxBackendState(data.poll_inbox_backend === 'redis' ? 'redis' : 'neon');
-      setPollInboxRedisConfigured(data.redis_configured === true);
+      applyPollCapacity(data);
     } catch (e) {
       setPollInboxError(e instanceof Error ? e.message : 'Failed to save poll inbox setting');
+    } finally {
+      setPollInboxSaving(false);
+    }
+  };
+
+  const savePollDrain = async (mode: PollDrainMode) => {
+    setPollInboxSaving(true);
+    setPollInboxError(null);
+    try {
+      const data = await setPollDrainMode(mode);
+      applyPollCapacity(data);
+    } catch (e) {
+      setPollInboxError(e instanceof Error ? e.message : 'Failed to save poll drain mode');
     } finally {
       setPollInboxSaving(false);
     }
@@ -2986,16 +3015,68 @@ export default function AdminPage() {
                 <Zap className="w-4 h-4" strokeWidth={2} />
               </div>
               <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-white text-sm">Web Polls</h3>
+                <h3 className="font-semibold text-white text-sm">Web Polls · capacity</h3>
                 <p className="text-slate-400 text-sm mt-1">
-                  Soft path writes votes into Neon inbox (waiting to count) then auto-drains to
-                  counters. Flip to Redis only after Railway Redis is wired — same project billing as
-                  API; keeps big spikes off Neon.
+                  Votes land in a soft inbox, then drain into counted totals for Stage / Lower /
+                  Control. <span className="text-slate-300">Fast drain</span> (default) batches many
+                  ballots in one DB trip and keeps emptying while polls are open.{' '}
+                  <span className="text-slate-300">Classic</span> is the old small opportunistic
+                  drain — keep only as a safety fallback.
                 </p>
                 {pollInboxError ? (
                   <p className="mt-2 text-sm text-rose-300">{pollInboxError}</p>
                 ) : null}
-                <div className="mt-3 flex flex-wrap items-center gap-2">
+
+                <p className="mt-4 text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                  Drain mode
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={pollInboxLoading || pollInboxSaving}
+                    onClick={() => void savePollDrain('fast')}
+                    className={`px-3 py-1.5 text-xs rounded-md border font-semibold transition-colors disabled:opacity-50 ${
+                      pollDrainMode === 'fast'
+                        ? 'border-emerald-500 bg-emerald-950/40 text-emerald-100'
+                        : 'border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-500'
+                    }`}
+                    title="Bulk commits + steady worker — recommended for small and large rooms"
+                  >
+                    Fast (recommended)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pollInboxLoading || pollInboxSaving}
+                    onClick={() => void savePollDrain('classic')}
+                    className={`px-3 py-1.5 text-xs rounded-md border font-semibold transition-colors disabled:opacity-50 ${
+                      pollDrainMode === 'classic'
+                        ? 'border-slate-400 bg-slate-800 text-slate-100'
+                        : 'border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-500'
+                    }`}
+                    title="Old path: ~50 ballots per pass, Redis = 1 DB txn per vote"
+                  >
+                    Classic (fallback)
+                  </button>
+                  <span className="text-[11px] text-slate-500">
+                    batch ~{pollDrainBatchSize}
+                    {pollDrainMode === 'fast' ? ' · worker every 400ms' : ' · vote-triggered only'}
+                  </span>
+                </div>
+                <ul className="mt-2 space-y-1 text-[11px] text-slate-500 list-disc pl-4">
+                  <li>
+                    Fast: up to ~{pollDrainBatchSize} ballots / pass, one DB transaction, grouped
+                    option +N updates, board snapshot throttled.
+                  </li>
+                  <li>
+                    Classic: ~50 / pass; Redis still does one DB transaction per ballot — slower under
+                    spikes.
+                  </li>
+                </ul>
+
+                <p className="mt-4 text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                  Vote inbox
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={pollInboxLoading || pollInboxSaving}
@@ -3006,7 +3087,7 @@ export default function AdminPage() {
                         : 'border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-500'
                     }`}
                   >
-                    Neon (soft v1)
+                    Neon inbox
                   </button>
                   <button
                     type="button"
@@ -3014,7 +3095,7 @@ export default function AdminPage() {
                     onClick={() => void savePollInbox('redis')}
                     title={
                       pollInboxRedisConfigured
-                        ? 'Use Railway Redis inbox'
+                        ? 'Park vote spikes in Railway Redis before Neon counts'
                         : 'Redis not configured on API yet'
                     }
                     className={`px-3 py-1.5 text-xs rounded-md border font-semibold transition-colors disabled:opacity-50 ${
@@ -3023,7 +3104,7 @@ export default function AdminPage() {
                         : 'border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-500'
                     }`}
                   >
-                    Redis (Railway)
+                    Redis inbox (Railway)
                   </button>
                   <button
                     type="button"
@@ -3035,12 +3116,91 @@ export default function AdminPage() {
                   </button>
                   <span className="text-[11px] text-slate-500">
                     Redis env: {pollInboxRedisConfigured ? 'configured' : 'not set'} · active:{' '}
-                    {pollInboxBackend}
+                    {pollInboxBackend} · drain: {pollDrainMode}
                   </span>
                 </div>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Redis inbox absorbs big simultaneous submits; Fast drain still writes the final
+                  counts to Neon. Prefer Redis + Fast for show rooms above a few thousand votes.
+                </p>
+
+                <div className="mt-4 rounded-md border border-slate-700/80 bg-slate-950/50 overflow-hidden">
+                  <p className="px-3 py-2 text-[10px] uppercase tracking-wide text-slate-500 font-semibold border-b border-slate-700/60">
+                    Board catch-up estimates (order of magnitude)
+                  </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="text-slate-500">
+                        <tr className="border-b border-slate-800">
+                          <th className="px-3 py-1.5 font-medium">Burst size</th>
+                          <th className="px-3 py-1.5 font-medium">Fast + Redis</th>
+                          <th className="px-3 py-1.5 font-medium">Classic + Neon</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-slate-300">
+                        <tr className="border-b border-slate-800/80">
+                          <td className="px-3 py-1.5">~1–5k</td>
+                          <td className="px-3 py-1.5 text-emerald-300/90">~1–10 sec</td>
+                          <td className="px-3 py-1.5">~5–60 sec</td>
+                        </tr>
+                        <tr className="border-b border-slate-800/80">
+                          <td className="px-3 py-1.5">~10k</td>
+                          <td className="px-3 py-1.5 text-emerald-300/90">~5–30 sec</td>
+                          <td className="px-3 py-1.5">~1–10 min</td>
+                        </tr>
+                        <tr className="border-b border-slate-800/80">
+                          <td className="px-3 py-1.5">~50–100k</td>
+                          <td className="px-3 py-1.5 text-amber-200/90">tens of sec (warm Neon)</td>
+                          <td className="px-3 py-1.5 text-rose-300/80">many minutes</td>
+                        </tr>
+                        <tr>
+                          <td className="px-3 py-1.5">~1M</td>
+                          <td className="px-3 py-1.5 text-slate-400" colSpan={2}>
+                            Needs more pipeline work — not “toggle only”
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="px-3 py-2 text-[10px] text-slate-500 border-t border-slate-700/60">
+                    Submit ack stays fast; estimates are Stage/Lower totals catching the inbox.
+                    Warm Neon (no scale-to-zero during the show) matters as much as the toggle.
+                  </p>
+                </div>
+
+                <div className="mt-4 rounded-md border border-slate-700/80 bg-slate-950/50 px-3 py-2.5 space-y-2">
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                    Show-day Neon / Railway
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2 text-[11px] text-slate-400">
+                    <div>
+                      <p className="text-slate-300 font-medium mb-1">Neon (database)</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        <li>Quiet / demos: 0.5 CU OK</li>
+                        <li>~1–10k votes: min 1 CU, disable scale-to-zero for the window</li>
+                        <li>~10–100k: min 1–2 CU, autoscale up to ~4 CU</li>
+                        <li>Use pooled connection string in production</li>
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="text-slate-300 font-medium mb-1">Railway (API)</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        <li>Attach Redis for inbox spikes (same project)</li>
+                        <li>Normal rooms: current single service usually fine</li>
+                        <li>Huge concurrent POST bursts: more CPU and/or 2 replicas</li>
+                        <li>Drain runs in the API process — keep the service awake</li>
+                      </ul>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Suggested show combo for larger rooms:{' '}
+                    <span className="text-slate-300">Fast drain + Redis inbox + warm Neon ≥1 CU</span>.
+                  </p>
+                </div>
+
                 <div className="mt-4 pt-3 border-t border-slate-700/60">
                   <p className="text-slate-400 text-sm">
-                    Design lab for poll types, results layouts, surfaces, and ingest limits — not show control.
+                    Design lab for poll types, results layouts, surfaces — not show control.
                   </p>
                   <a
                     href="/poll-samples"
