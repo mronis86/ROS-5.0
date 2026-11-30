@@ -36,6 +36,18 @@ function describeFetchError(err, fullUrl, hasToken) {
 	return `${msg}${causeCode ? ` (${causeCode})` : ''} — ${fullUrl}`
 }
 
+function looksLikeTlsFailure(err) {
+	const msg = String(err?.message || err || '')
+	const cause = err?.cause
+	const causeCode = cause?.code || err?.code || ''
+	const causeMsg = cause?.message ? String(cause.message) : ''
+	const blob = `${msg} ${causeMsg} ${causeCode}`.toLowerCase()
+	return (
+		/certificate|cert_|unable_to_verify|self.signed|ssl|tls|handshake|fetch failed/i.test(blob) ||
+		/UNABLE_TO_VERIFY|CERT_|ERR_TLS/i.test(causeCode)
+	)
+}
+
 function requestOnce(fullUrl, options = {}, { insecure = false } = {}) {
 	return new Promise((resolve, reject) => {
 		let u
@@ -61,6 +73,7 @@ function requestOnce(fullUrl, options = {}, { insecure = false } = {}) {
 				method: options.method || 'GET',
 				headers,
 				rejectUnauthorized: insecure ? false : undefined,
+				timeout: options.timeoutMs || 12000,
 			},
 			(res) => {
 				const chunks = []
@@ -77,10 +90,71 @@ function requestOnce(fullUrl, options = {}, { insecure = false } = {}) {
 				})
 			}
 		)
+		req.on('timeout', () => {
+			req.destroy(new Error('Request timed out'))
+		})
 		req.on('error', reject)
 		if (body != null) req.write(body)
 		req.end()
 	})
+}
+
+/**
+ * Probe Railway `/health` (no auth). Tries secure first, then insecure TLS.
+ * @returns {{ ok: boolean, insecure: boolean, status: number, revision: string, error: string }}
+ */
+async function probeRailwayHealth(apiBaseUrl) {
+	const base = String(apiBaseUrl || '').trim().replace(/\/+$/, '') || 'https://ros-50-production.up.railway.app'
+	const healthUrl = `${base}/health`
+	const empty = { ok: false, insecure: false, status: 0, revision: '', error: '' }
+
+	const tryOnce = async (insecure) => {
+		try {
+			const res = await requestOnce(
+				healthUrl,
+				{ method: 'GET', headers: { Accept: 'application/json' }, timeoutMs: 10000 },
+				{ insecure }
+			)
+			const text = await res.text()
+			let revision = ''
+			try {
+				const body = text ? JSON.parse(text) : null
+				revision = String(body?.apiRevision || body?.revision || body?.version || '').trim()
+			} catch {
+				/* ignore */
+			}
+			if (!res.ok) {
+				return {
+					ok: false,
+					insecure,
+					status: res.status,
+					revision,
+					error: `HTTP ${res.status}`,
+				}
+			}
+			return { ok: true, insecure, status: res.status, revision, error: '' }
+		} catch (err) {
+			return {
+				ok: false,
+				insecure,
+				status: 0,
+				revision: '',
+				error: String(err?.message || err || 'health probe failed'),
+			}
+		}
+	}
+
+	const secure = await tryOnce(false)
+	if (secure.ok) return secure
+
+	const insecure = await tryOnce(true)
+	if (insecure.ok) return insecure
+
+	return {
+		...empty,
+		error: secure.error || insecure.error || 'health unreachable',
+		status: secure.status || insecure.status,
+	}
 }
 
 /**
@@ -124,5 +198,7 @@ async function rosApiFetch(fullUrl, options = {}, flags = {}) {
 
 module.exports = {
 	describeFetchError,
+	looksLikeTlsFailure,
+	probeRailwayHealth,
 	rosApiFetch,
 }

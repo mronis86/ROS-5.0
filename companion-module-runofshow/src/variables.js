@@ -1,5 +1,9 @@
 module.exports = function (self) {
 	const base = [
+		{ variableId: 'module_version', name: 'ROS Companion module version' },
+		{ variableId: 'api_health', name: 'Railway /health (OK/FAIL)' },
+		{ variableId: 'api_health_revision', name: 'Railway apiRevision from /health' },
+		{ variableId: 'api_tls_insecure', name: 'Using insecure TLS for Railway (Yes/No)' },
 		{ variableId: 'sync_active', name: 'Sync active (Yes/No)' },
 		{ variableId: 'current_cue', name: 'Current Cue' },
 		{ variableId: 'current_segment', name: 'Current Segment Name' },

@@ -4,9 +4,14 @@ Control your Run of Show schedule directly from Bitfocus Companion. No Electron 
 
 ## Configuration
 
+- **Module version**: Shown at the top of the module settings (also variable `module_version`).
 - **API Base URL**: Your Run of Show API (default: https://ros-50-production.up.railway.app)
+- **API Token**: Integration token from Admin → Integration API tokens (required when Railway auth is on).
+- **Allow insecure TLS**: Use when Companion cannot fetch Railway but the browser can open `/health` (Umbrella / SSL inspection). The module also probes `/health` on connect and auto-retries insecure TLS for the session if needed.
 - **Event ID**: Paste the event ID from the Run of Show web app (Events list). Copy it from the URL or event details.
 - **Day**: Day number for multi-day events (1–10).
+
+If fetch still fails: download **companion-network-fix.zip** from OSC downloads, unzip, close Companion, run `1-start-companion-tls-fix.bat`.
 
 ## Actions
 

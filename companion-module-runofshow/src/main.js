@@ -3,7 +3,8 @@ const UpgradeScripts = require('./upgrades')
 const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
-const { rosApiFetch } = require('./tlsFetch')
+const path = require('path')
+const { rosApiFetch, probeRailwayHealth, looksLikeTlsFailure } = require('./tlsFetch')
 const {
 	normalizeDsmLayoutMode,
 	normalizeDsmStillMode,
@@ -12,6 +13,17 @@ const {
 	dsmLayoutLabel,
 	dsmFrameLabel,
 } = require('./dsm-layout')
+
+function readModuleVersion() {
+	try {
+		const pkg = require(path.join(__dirname, '..', 'package.json'))
+		return String(pkg?.version || '').trim() || 'unknown'
+	} catch {
+		return 'unknown'
+	}
+}
+
+const MODULE_VERSION = readModuleVersion()
 
 class RunOfShowInstance extends InstanceBase {
 	constructor(internal) {
@@ -32,12 +44,19 @@ class RunOfShowInstance extends InstanceBase {
 		this.lastDsmMode = ''
 		this.lastDsmSource = '—'
 		this.dsmFireCount = 0
+		/** Session auto-enable when /health only works with insecure TLS. */
+		this._sessionInsecureTls = false
+		this._healthOk = false
+		this._healthRevision = ''
+		this._healthError = ''
 	}
 
 	async init(config) {
 		this.config = config
 		this.refreshStartedAt = Date.now()
 		this.updateStatus(InstanceStatus.Connecting)
+		this.log('info', `Run of Show Companion module v${MODULE_VERSION}`)
+		await this.probeAndPrepareRailway()
 		await this.fetchData()
 		this.updateActions()
 		this.updateFeedbacks()
@@ -62,7 +81,9 @@ class RunOfShowInstance extends InstanceBase {
 		this.config = config
 		this.refreshStartedAt = Date.now()
 		this._dsmWatchPrev = null
+		this._sessionInsecureTls = false
 		this.updateStatus(InstanceStatus.Connecting)
+		await this.probeAndPrepareRailway()
 		await this.fetchData()
 		if (this.getSyncIntervalEnabled()) this.startPolling()
 		else if (this.pollInterval) {
@@ -78,6 +99,41 @@ class RunOfShowInstance extends InstanceBase {
 		this.startTimerTick()
 		this.startDsmCueLoadWatch()
 		this.updateStatus(InstanceStatus.Ok)
+	}
+
+	/**
+	 * Probe Railway /health before schedule fetch.
+	 * If the PC can reach /health only with insecure TLS (Umbrella), auto-use that for API calls this session.
+	 */
+	async probeAndPrepareRailway() {
+		const base = this.getApiUrl()
+		const health = await probeRailwayHealth(base)
+		this._healthOk = !!health.ok
+		this._healthRevision = health.revision || ''
+		this._healthError = health.error || ''
+
+		if (health.ok && health.insecure && !this.usesInsecureTls()) {
+			this._sessionInsecureTls = true
+			this.log(
+				'warn',
+				`Railway /health OK only with insecure TLS (revision ${health.revision || 'n/a'}). ` +
+					`Using insecure TLS for API calls this session. Turn on "Allow insecure TLS" to keep it, ` +
+					`or run companion-network-fix.zip → 1-start-companion-tls-fix.bat.`
+			)
+		} else if (health.ok) {
+			this.log(
+				'info',
+				`Railway /health OK${health.revision ? ` (apiRevision ${health.revision})` : ''}` +
+					(this.usesInsecureTls() ? ' [insecure TLS]' : '')
+			)
+		} else {
+			this.log(
+				'error',
+				`Railway /health unreachable at ${base}/health — ${health.error || 'unknown'}. ` +
+					`Browser check: ${base}/health. If browser works, enable Allow insecure TLS or use companion-network-fix.zip.`
+			)
+		}
+		this.updateVariableValues()
 	}
 
 	// Update timer display variables and adaptive timer feedback every second when timer is running
@@ -105,24 +161,44 @@ class RunOfShowInstance extends InstanceBase {
 
 	usesInsecureTls() {
 		const v = this.config?.tlsInsecure
-		return v === true || v === 'true'
+		return v === true || v === 'true' || this._sessionInsecureTls === true
 	}
 
 	async fetch(url, options = {}) {
 		const baseUrl = this.getApiUrl()
 		const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`
 		const token = (this.config?.apiToken || '').trim()
-		try {
-			return await rosApiFetch(
+		const attempt = (insecureTls) =>
+			rosApiFetch(
 				fullUrl,
 				{
 					method: options.method || 'GET',
 					headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders(), ...options.headers },
 					body: options.body,
 				},
-				{ insecureTls: this.usesInsecureTls(), hasToken: !!token }
+				{ insecureTls, hasToken: !!token }
 			)
+		try {
+			return await attempt(this.usesInsecureTls())
 		} catch (err) {
+			// If secure fetch fails with TLS but /health worked (or can with insecure), retry insecure once.
+			if (!this.usesInsecureTls() && looksLikeTlsFailure(err)) {
+				try {
+					const health = await probeRailwayHealth(baseUrl)
+					if (health.ok && health.insecure) {
+						this._sessionInsecureTls = true
+						this._healthOk = true
+						this._healthRevision = health.revision || this._healthRevision
+						this.log(
+							'warn',
+							'API fetch failed TLS; Railway /health works with insecure TLS — retrying API insecure for this session.'
+						)
+						return await attempt(true)
+					}
+				} catch {
+					/* fall through */
+				}
+			}
 			this.log('error', `API request failed: ${err.message}`)
 			throw err
 		}
@@ -552,7 +628,19 @@ class RunOfShowInstance extends InstanceBase {
 	}
 
 	getConfigFields() {
+		const healthLine = this._healthOk
+			? `Railway /health: OK${this._healthRevision ? ` · ${this._healthRevision}` : ''}${
+					this.usesInsecureTls() ? ' · insecure TLS' : ''
+				}`
+			: `Railway /health: ${this._healthError || 'not checked yet'} — open ${this.getApiUrl()}/health in a browser`
 		return [
+			{
+				type: 'static-text',
+				id: 'moduleVersionInfo',
+				label: 'Module version',
+				width: 12,
+				value: `Run of Show Companion v${MODULE_VERSION}. ${healthLine}`,
+			},
 			{
 				type: 'textinput',
 				id: 'apiUrl',
@@ -575,7 +663,7 @@ class RunOfShowInstance extends InstanceBase {
 				width: 12,
 				default: false,
 				tooltip:
-					'Turn ON when Companion logs "fetch failed" / certificate errors reaching ros-50-production.up.railway.app but the browser can open /health. Uses rejectUnauthorized=false for Railway HTTPS only. Prefer companion-network-fix.zip bats when possible.',
+					'Turn ON when Companion logs "fetch failed" / certificate errors reaching ros-50-production.up.railway.app but the browser can open /health. Uses rejectUnauthorized=false for Railway HTTPS only. Prefer companion-network-fix.zip bats when possible. Module also auto-retries insecure if /health only works that way.',
 			},
 			{
 				type: 'textinput',
@@ -1020,9 +1108,15 @@ class RunOfShowInstance extends InstanceBase {
 
 	updateVariableValues() {
 		const syncActive = this.pollInterval != null ? 'Yes' : 'No'
+		const healthVars = {
+			module_version: MODULE_VERSION,
+			api_health: this._healthOk ? 'OK' : 'FAIL',
+			api_health_revision: this._healthRevision || '—',
+			api_tls_insecure: this.usesInsecureTls() ? 'Yes' : 'No',
+		}
 		const eventId = this.config?.eventId
 		if (!eventId) {
-			this.setVariableValues({ sync_active: syncActive })
+			this.setVariableValues({ sync_active: syncActive, ...healthVars })
 			return
 		}
 
@@ -1035,6 +1129,7 @@ class RunOfShowInstance extends InstanceBase {
 		const timerDisplay = this.getTimerDisplayValues()
 
 		const values = {
+			...healthVars,
 			sync_active: syncActive,
 			current_cue: cueLabel,
 			current_segment: segmentName,
