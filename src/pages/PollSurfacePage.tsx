@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { WebPollBroadcastSurface } from '../components/WebPollDesignEditor';
+import { getColorPreset } from '../lib/webPollDisplayStyle';
 import {
   fetchPublicWebPoll,
   fetchPublicWebPollRollup,
@@ -9,7 +10,7 @@ import {
   type WebPollType,
 } from '../lib/webPolls';
 
-const SURFACES = new Set<WebPollSurfaceKind>(['stage', 'lower', 'pip']);
+const SURFACES = new Set<WebPollSurfaceKind>(['stage', 'split', 'lower', 'pip']);
 
 type Choice = { id: string; label: string; votes: number; color: string };
 
@@ -62,12 +63,14 @@ export default function PollSurfacePage() {
       setPollType(type);
       setStyle(nextStyle);
       setOnAir(Boolean(nextStyle.surfaces.onAir));
+      const palette = getColorPreset(nextStyle.colorPresetId).colors;
       setChoices(
         opts.map((o, i) => ({
           id: String(o.id || i),
           label: String(o.label || `Option ${i + 1}`),
           votes: Number(o.votes ?? o.vote_count ?? 0),
-          color: String(o.color || '#38bdf8'),
+          // Prefer active display preset so surfaces track Color chips after save.
+          color: String(palette[i % palette.length] || o.color || '#38bdf8'),
         }))
       );
     } catch {

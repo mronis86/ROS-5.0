@@ -28,6 +28,7 @@ type Rollup = {
 
 const SURFACES: { id: WebPollSurfaceKind; label: string; hint: string }[] = [
   { id: 'stage', label: 'Stage', hint: 'Full-frame results plate' },
+  { id: 'split', label: 'Split', hint: 'Left/right side panel' },
   { id: 'lower', label: 'Lower third', hint: 'Bottom banner overlay' },
   { id: 'pip', label: 'PiP', hint: 'Corner picture-in-picture' },
 ];

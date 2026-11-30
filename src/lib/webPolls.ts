@@ -403,7 +403,7 @@ export function webPollAudienceUrl(token: string, origin = window.location.origi
   return `${origin}/poll/${encodeURIComponent(token)}`;
 }
 
-export type WebPollSurfaceKind = 'stage' | 'lower' | 'pip';
+export type WebPollSurfaceKind = 'stage' | 'split' | 'lower' | 'pip';
 
 /** Transparent overlay URLs for broadcast / event graphics. */
 export function webPollSurfaceUrl(

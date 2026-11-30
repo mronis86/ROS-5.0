@@ -1,31 +1,47 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { WebPollType } from '../lib/webPolls';
 import {
+  BAR_GAP_OPTIONS,
   BAR_THICKNESS_OPTIONS,
   COLOR_PRESETS,
+  CORNER_STYLE_OPTIONS,
+  LOWER_HEIGHT_OPTIONS,
   STAGE_POSITION_OPTIONS,
   barStyleFromThickness,
+  cornerClass,
+  cornerRadiusPx,
+  denseItemGapPx,
   getColorPreset,
-  STAGE_LAYOUT_OPTIONS,
+  plateBackgroundCss,
+  plateOutsetBorderShadow,
   STAGE_SPLIT_SIDE_OPTIONS,
   STAGE_SPLIT_SIZE_OPTIONS,
-  stageBandGapPct,
+  TITLE_ALIGN_OPTIONS,
+  lowerBandHeightPct,
+  lowerBarHeightPx,
   stageBandHeightPct,
+  stageItemGapCqh,
   stylesForPollType,
+  surfaceLayout,
   verticalBarWidthPct,
+  type BarGapId,
   type BarThicknessId,
+  type CornerStyleId,
+  type LowerHeightId,
   type ResultLook,
   type ResultStyleId,
-  type StageLayoutId,
   type StagePositionId,
   type StageSplitSideId,
   type StageSplitSizeId,
+  type SurfaceBarKey,
+  type SurfaceLayout,
+  type TitleAlignId,
   type VerticalScaleId,
   type WebPollDisplayStyle,
 } from '../lib/webPollDisplayStyle';
 
 type PreviewOption = { id?: string; label: string; color?: string | null; votes?: number };
-type PreviewSurface = 'results' | 'stage' | 'lower' | 'pip';
+type PreviewSurface = 'results' | 'stage' | 'split' | 'lower' | 'pip';
 
 type Choice = { id: string; label: string; votes: number; color: string };
 
@@ -142,7 +158,10 @@ function buildChoices(
       id: o.id || `opt-${i}`,
       label: o.label,
       votes,
-      color: o.color || palette[i % palette.length],
+      // Always follow the active color preset in the design preview so
+      // switching Spectrum / Cool / etc. updates immediately (saved option
+      // colors are rewritten on design save).
+      color: palette[i % palette.length] || o.color || '#94a3b8',
     };
   });
 }
@@ -236,21 +255,26 @@ function Chip({
   onClick,
   children,
   title,
+  disabled,
 }: {
   active?: boolean;
   onClick: () => void;
   children: React.ReactNode;
   title?: string;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       title={title}
+      disabled={disabled}
       onClick={onClick}
       className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors ${
-        active
-          ? 'border-sky-400/50 bg-sky-500/15 text-sky-50'
-          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+        disabled
+          ? 'border-slate-800 bg-slate-950/40 text-slate-600 cursor-not-allowed opacity-50'
+          : active
+            ? 'border-sky-400/50 bg-sky-500/15 text-sky-50'
+            : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
       }`}
     >
       {children}
@@ -274,6 +298,8 @@ function ResultsChart({
   const total = choices.reduce((n, c) => n + c.votes, 0) || 1;
   const { look, resultStyle, verticalScale, surfaces } = style;
   const motion = surfaces.motion;
+  const showTitle = surfaces.showTitle !== false;
+  const showVoteCount = surfaces.showVoteCount !== false;
   const max = Math.max(...choices.map((c) => c.votes), 1);
   const accent = getColorPreset(style.colorPresetId).colors[3] || '#38bdf8';
 
@@ -282,7 +308,7 @@ function ResultsChart({
     return (
       <div className="space-y-3" key={motionKey}>
         <div className="flex items-end justify-between gap-3">
-          <p className="text-sm font-medium text-white">{question}</p>
+          {showTitle ? <p className="text-sm font-medium text-white">{question}</p> : <span />}
           <p className="text-2xl font-semibold tabular-nums" style={{ color: accent }}>
             {avg.toFixed(1)}
           </p>
@@ -328,7 +354,7 @@ function ResultsChart({
     const top = [...choices].sort((a, b) => b.votes - a.votes).slice(0, resultStyle === 'ab' ? 2 : 3);
     return (
       <div className="space-y-3" key={motionKey} style={surfaceAnim(motion, 'reveal', 'ros-fade-in')}>
-        <p className="text-sm font-medium text-white">{question}</p>
+        {showTitle ? <p className="text-sm font-medium text-white">{question}</p> : null}
         <div className={`grid gap-2 ${resultStyle === 'ab' ? 'grid-cols-2' : 'grid-cols-1'}`}>
           {top.map((c, i) => (
             <div
@@ -360,9 +386,9 @@ function ResultsChart({
   if (resultStyle === 'vertical') {
     return (
       <div className="space-y-3" key={motionKey}>
-        <p className="text-sm font-medium text-white">{question}</p>
+        {showTitle ? <p className="text-sm font-medium text-white">{question}</p> : null}
         <div
-          className={`grid ${verticalScale === 'compact' ? 'h-20' : 'h-32'}`}
+          className={`grid items-end ${verticalScale === 'compact' ? 'h-24' : 'h-52'}`}
           style={{
             ...surfaceAnim(motion, 'reveal', 'ros-fade-in'),
             gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))`,
@@ -372,12 +398,18 @@ function ResultsChart({
           {choices.map((c, i) => {
             const barPct = Math.max(8, (c.votes / max) * 100);
             return (
-              <div key={c.id} className="min-w-0 h-full flex flex-col items-center gap-1">
-                <div className="relative flex-1 w-full min-h-0">
+              <div key={c.id} className="min-w-0 h-full flex flex-col items-center justify-end gap-1">
+                {(look.showPct || look.showCounts) ? (
+                  <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                    {metricLabel(c, total, look)}
+                  </span>
+                ) : null}
+                <div className="relative w-full min-h-0 flex-1 flex items-end">
                   <div
-                    className="absolute bottom-0 left-[10%] right-[10%] rounded-t"
+                    className="w-full rounded-t"
                     style={{
                       height: `${barPct}%`,
+                      minHeight: 4,
                       background: look.accentBars ? c.color : '#94a3b8',
                       transformOrigin: 'bottom center',
                       ...surfaceAnim(motion, 'grow', 'ros-grow-y', {
@@ -388,7 +420,7 @@ function ResultsChart({
                   />
                 </div>
                 {look.showLabels ? (
-                  <span className="text-[10px] text-slate-400 truncate w-full text-center">
+                  <span className="text-[10px] text-slate-400 truncate w-full text-center shrink-0">
                     {c.label}
                   </span>
                 ) : null}
@@ -416,7 +448,7 @@ function ResultsChart({
         key={motionKey}
         style={surfaceAnim(motion, 'reveal', 'ros-fade-in')}
       >
-        <p className="text-sm font-medium text-white">{question}</p>
+        {showTitle ? <p className="text-sm font-medium text-white">{question}</p> : null}
         <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-4 items-center">
           <div
             className="w-28 h-28 rounded-full shrink-0"
@@ -426,20 +458,20 @@ function ResultsChart({
                 : `conic-gradient(${stops.join(', ')})`,
             }}
           />
-          <ul className="space-y-2 min-w-0">
+          <ul className="space-y-2.5 min-w-0">
             {choices.map((c) => (
               <li
                 key={c.id}
-                className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2 items-center text-sm text-slate-200"
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2 items-center text-sm text-slate-200 whitespace-nowrap"
               >
                 <span
                   className="w-3 h-3 rounded-full shrink-0"
                   style={{ background: look.accentBars ? c.color : '#94a3b8' }}
                 />
-                <span className="min-w-0 leading-snug line-clamp-2">
+                <span className="min-w-0 truncate">
                   {look.showLabels ? c.label : '—'}
                 </span>
-                <span className="tabular-nums text-slate-400 shrink-0 text-right font-medium">
+                <span className="tabular-nums text-slate-400 shrink-0 text-right font-medium pl-2">
                   {look.showPct ? `${Math.round((c.votes / total) * 100)}%` : ''}
                   {look.showPct && look.showCounts ? ' · ' : ''}
                   {look.showCounts ? c.votes : ''}
@@ -452,19 +484,92 @@ function ResultsChart({
     );
   }
 
-  const ranked = resultStyle === 'leaderboard';
-  const sorted = ranked ? [...choices].sort((a, b) => b.votes - a.votes) : choices;
+  if (resultStyle === 'leaderboard') {
+    const sorted = [...choices].sort((a, b) => b.votes - a.votes);
+    const leader = sorted[0];
+    const chase = sorted.slice(1);
+    const leadColor = leader && look.accentBars ? leader.color : '#fbbf24';
+    const leaderPct = leader ? Math.round((leader.votes / total) * 100) : 0;
+    const second = chase[0];
+    const margin =
+      leader && second
+        ? Math.max(0, Math.round(((leader.votes - second.votes) / total) * 100))
+        : null;
+    return (
+      <div className="h-full min-h-0 flex flex-col gap-3" key={motionKey}>
+        {showTitle && question ? (
+          <p className="text-sm font-medium text-white truncate shrink-0">{question}</p>
+        ) : null}
+        {leader ? (
+          <div
+            className="rounded-lg px-3 py-2.5 shrink-0"
+            style={{
+              border: `1px solid ${leadColor}55`,
+              background: `linear-gradient(105deg, ${leadColor}22 0%, rgba(15,23,42,0.6) 70%)`,
+            }}
+          >
+            <p className="text-[10px] font-black uppercase tracking-[0.16em] text-amber-300/90 m-0">
+              Leads
+            </p>
+            <div className="flex items-end justify-between gap-3 mt-1">
+              <div className="min-w-0">
+                <p className="text-base font-bold text-white truncate m-0">
+                  {look.showLabels ? leader.label : '—'}
+                </p>
+                <p className="text-[11px] text-slate-400 m-0 mt-0.5">
+                  {margin != null && margin > 0
+                    ? `+${margin} pts ahead of 2nd`
+                    : 'Tied / sole entry'}
+                </p>
+              </div>
+              <p className="text-3xl font-black tabular-nums m-0" style={{ color: leadColor }}>
+                {look.showPct ? `${leaderPct}%` : leader.votes}
+              </p>
+            </div>
+          </div>
+        ) : null}
+        <ul className="flex-1 min-h-0 space-y-1.5 overflow-auto m-0 p-0 list-none">
+          {chase.map((c, i) => (
+            <li
+              key={c.id}
+              className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-2 items-center rounded-md px-2 py-1.5 bg-slate-900/70 border border-slate-700/80"
+            >
+              <span className="text-[11px] tabular-nums text-slate-500 font-bold text-center">
+                {i + 2}
+              </span>
+              <span className="text-xs text-slate-200 truncate">
+                {look.showLabels ? c.label : '—'}
+              </span>
+              <span className="text-xs tabular-nums text-slate-400 shrink-0">
+                {look.showPct ? `${Math.round((c.votes / total) * 100)}%` : ''}
+                {look.showPct && look.showCounts ? ' · ' : ''}
+                {look.showCounts ? c.votes : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
+  const sorted = choices;
   // Results preview is always a normal operator chart — bar thickness is surfaces-only.
   return (
     <div className="h-full min-h-0 flex flex-col gap-2" key={motionKey}>
-      {question ? (
+      {showTitle || showVoteCount ? (
         <div className="flex items-end justify-between gap-2 shrink-0">
-          <p className="text-sm font-medium text-white truncate">{question}</p>
-          <p className="text-[11px] text-slate-500 tabular-nums shrink-0">{total} votes</p>
+          {showTitle && question ? (
+            <p className="text-sm font-medium text-white truncate">{question}</p>
+          ) : (
+            <span />
+          )}
+          {showVoteCount ? (
+            <p className="text-[11px] text-slate-500 tabular-nums shrink-0">{total} votes</p>
+          ) : null}
         </div>
       ) : null}
       <ul className="flex-1 min-h-0 space-y-2 overflow-auto">
-        {sorted.map((c, i) => {
+        {sorted.map((c) => {
           const pct = Math.round((c.votes / total) * 100);
           const barPct = Math.round((c.votes / max) * 100);
           const fill = look.accentBars ? c.color : '#94a3b8';
@@ -478,7 +583,6 @@ function ResultsChart({
             <li key={c.id} className="space-y-1">
               <div className="flex justify-between text-xs gap-2">
                 <span className="text-slate-200 truncate">
-                  {ranked ? `${i + 1}. ` : ''}
                   {look.showLabels ? c.label : ''}
                 </span>
                 <span className="tabular-nums text-slate-400 shrink-0">{metric}</span>
@@ -533,7 +637,11 @@ function stageJustify(position: StagePositionId): React.CSSProperties['justifyCo
   return 'center';
 }
 
-type SurfaceScale = 'stage' | 'lower' | 'pip';
+function resolveTitleAlign(align: TitleAlignId | undefined | null): TitleAlignId {
+  return align === 'center' || align === 'right' ? align : 'left';
+}
+
+type SurfaceScale = 'stage' | 'split' | 'lower' | 'pip';
 
 function SurfaceHorizontalBars({
   choices,
@@ -548,16 +656,28 @@ function SurfaceHorizontalBars({
   motionKey: number;
   scale: SurfaceScale;
 }) {
-  const { look, barThickness, surfaces } = style;
+  const { look, surfaces } = style;
+  const barLayout = surfaceLayout(surfaces, scale, style.barThickness);
+  const barThickness = barLayout.thickness;
+  const corners = barLayout.cornerStyle || 'rounded';
   const motion = surfaces.motion;
   const total = choices.reduce((n, c) => n + c.votes, 0) || 1;
   const max = Math.max(...choices.map((c) => c.votes), 1);
   const sorted = ranked ? [...choices].sort((a, b) => b.votes - a.votes) : choices;
-  const gap = scale === 'stage' ? `${stageBandGapPct(barThickness)}%` : scale === 'pip' ? 3 : 4;
+  const dense = scale === 'lower' || scale === 'pip';
+  // Prefer cqh so Stage + Split both show a clear gap between rows.
+  // Lower / PiP use fixed px heights so thickness steps read clearly in a short band.
+  // Gap is independent of thickness (per-surface Y spacing control).
+  const gap =
+    scale === 'stage' || scale === 'split'
+      ? `clamp(4px, ${stageItemGapCqh(barLayout.gap)}cqh, 28px)`
+      : denseItemGapPx(barLayout.gap);
   const skinny = barThickness === 'skinny';
-  const dense = scale !== 'stage';
+  const fixedRowH = dense ? lowerBarHeightPx(barThickness) : null;
+  const trackRound = cornerClass(corners, 'rounded-full');
 
   if (skinny) {
+    const trackH = dense ? Math.max(3, lowerBarHeightPx('skinny')) : 'clamp(8px, 1.8cqh, 14px)';
     return (
       <div
         key={motionKey}
@@ -567,6 +687,7 @@ function SurfaceHorizontalBars({
         {sorted.map((c, i) => (
           <div
             key={c.id}
+            className="shrink-0"
             style={surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: i * 70 })}
           >
             <div className="flex justify-between gap-1 mb-0.5">
@@ -585,11 +706,11 @@ function SurfaceHorizontalBars({
               </span>
             </div>
             <div
-              className="rounded-full bg-white/15 overflow-hidden"
-              style={{ height: dense ? 4 : 'clamp(8px, 1.8cqh, 14px)' }}
+              className={`${trackRound} bg-white/15 overflow-hidden`}
+              style={{ height: trackH }}
             >
               <div
-                className="h-full rounded-full"
+                className={`h-full ${trackRound}`}
                 style={{
                   width: `${(c.votes / max) * 100}%`,
                   background: look.accentBars ? c.color : '#94a3b8',
@@ -606,8 +727,69 @@ function SurfaceHorizontalBars({
     );
   }
 
-  const radius =
-    barThickness === 'xxl' ? 12 : barThickness === 'xl' ? 10 : barThickness === 'large' ? 9 : 8;
+  const radius = cornerRadiusPx(
+    corners,
+    barThickness === 'xxl' ? 12 : barThickness === 'xl' ? 10 : barThickness === 'large' ? 9 : 8
+  );
+  const denseRadius = cornerRadiusPx(corners, 5);
+
+  // Lower / PiP: fixed row heights from thickness (not equal 1fr — that hid size steps).
+  if (fixedRowH != null) {
+    return (
+      <div
+        key={motionKey}
+        className="h-full min-h-0 flex flex-col justify-center"
+        style={{ gap }}
+      >
+        {sorted.map((c, i) => (
+          <div
+            key={c.id}
+            className="relative overflow-hidden shrink-0"
+            style={{
+              height: fixedRowH,
+              borderRadius: dense ? denseRadius : radius,
+              background: 'rgba(255,255,255,0.1)',
+              ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: i * 75 }),
+            }}
+          >
+            <div
+              className="absolute inset-y-0 left-0"
+              style={{
+                width: `${(c.votes / max) * 100}%`,
+                background: look.accentBars ? c.color : '#94a3b8',
+                opacity: 0.92,
+                ...surfaceAnim(motion, 'grow', 'ros-grow-x', {
+                  delayMs: 140 + i * 75,
+                  origin: 'left center',
+                }),
+              }}
+            />
+            <div className="relative z-[1] h-full flex items-center justify-between gap-2 px-2">
+              <span
+                className="text-white font-semibold truncate"
+                style={{
+                  fontSize: Math.max(9, Math.min(12, fixedRowH - 2)),
+                  textShadow: '0 1px 3px rgba(0,0,0,0.55)',
+                }}
+              >
+                {ranked ? `${i + 1}. ` : ''}
+                {look.showLabels ? c.label : ''}
+              </span>
+              <span
+                className="text-white font-bold tabular-nums shrink-0"
+                style={{
+                  fontSize: Math.max(9, Math.min(12, fixedRowH - 2)),
+                  textShadow: '0 1px 3px rgba(0,0,0,0.55)',
+                }}
+              >
+                {metricLabel(c, total, look)}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -624,7 +806,7 @@ function SurfaceHorizontalBars({
           key={c.id}
           className="relative min-h-0 overflow-hidden"
           style={{
-            borderRadius: dense ? 6 : radius,
+            borderRadius: radius,
             background: 'rgba(255,255,255,0.1)',
             ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: i * 75 }),
           }}
@@ -645,7 +827,7 @@ function SurfaceHorizontalBars({
             <span
               className="text-white font-semibold truncate"
               style={{
-                fontSize: dense ? 10 : 'clamp(13px, 2.4cqi, 26px)',
+                fontSize: 'clamp(13px, 2.4cqi, 26px)',
                 textShadow: '0 1px 3px rgba(0,0,0,0.55)',
               }}
             >
@@ -655,7 +837,7 @@ function SurfaceHorizontalBars({
             <span
               className="text-white font-bold tabular-nums shrink-0"
               style={{
-                fontSize: dense ? 10 : 'clamp(14px, 2.8cqi, 30px)',
+                fontSize: 'clamp(14px, 2.8cqi, 30px)',
                 textShadow: '0 1px 3px rgba(0,0,0,0.55)',
               }}
             >
@@ -679,26 +861,37 @@ function SurfaceVerticalBars({
   motionKey: number;
   scale: SurfaceScale;
 }) {
-  const { look, barThickness, verticalScale, surfaces } = style;
+  const { look, verticalScale, surfaces } = style;
+  const barLayout = surfaceLayout(surfaces, scale, style.barThickness);
+  const barThickness = barLayout.thickness;
+  const corners = barLayout.cornerStyle || 'rounded';
   const motion = surfaces.motion;
   const total = choices.reduce((n, c) => n + c.votes, 0) || 1;
   const max = Math.max(...choices.map((c) => c.votes), 1);
-  const gap = scale === 'stage' ? `${stageBandGapPct(barThickness)}%` : scale === 'pip' ? 3 : 4;
-  const dense = scale !== 'stage';
+  const gap =
+    scale === 'stage' || scale === 'split'
+      ? `clamp(4px, ${stageItemGapCqh(barLayout.gap)}cqh, 22px)`
+      : denseItemGapPx(barLayout.gap);
+  const dense = scale === 'lower' || scale === 'pip';
   const skinny = barThickness === 'skinny';
   const compact = verticalScale === 'compact';
   const widthPct = verticalBarWidthPct(barThickness);
   const sideInset = `${Math.max(0, (100 - widthPct) / 2)}%`;
-  const radius =
-    barThickness === 'xxl' ? 12 : barThickness === 'xl' ? 10 : barThickness === 'large' ? 9 : 8;
-  // Tall fills the chart body; compact uses a shorter plot so the scale is obvious.
+  const radius = cornerRadiusPx(
+    corners,
+    barThickness === 'xxl' ? 12 : barThickness === 'xl' ? 10 : barThickness === 'large' ? 9 : 8
+  );
+  const denseRadius = cornerRadiusPx(corners, 6);
+  const trackRound = cornerClass(corners, 'rounded-full');
+  // Tall uses the full chart body; compact is a short bottom-aligned plot.
+  // Always bottom-anchored so bars grow upward from the baseline.
   const plotH =
     compact
-      ? scale === 'stage'
-        ? '54%'
+      ? scale === 'stage' || scale === 'split'
+        ? '42%'
         : scale === 'lower'
-          ? '68%'
-          : '58%'
+          ? '52%'
+          : '48%'
       : '100%';
 
   const grid = (
@@ -707,6 +900,7 @@ function SurfaceVerticalBars({
       style={{
         display: 'grid',
         gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))`,
+        alignItems: 'end',
         gap,
       }}
     >
@@ -715,7 +909,7 @@ function SurfaceVerticalBars({
         return (
           <div
             key={c.id}
-            className="min-w-0 h-full min-h-0 flex flex-col"
+            className="min-w-0 h-full min-h-0 flex flex-col justify-end"
             style={{
               gap: dense ? 2 : 'clamp(2px, 1.2cqh, 8px)',
               ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: i * 75 }),
@@ -733,14 +927,14 @@ function SurfaceVerticalBars({
               </span>
             )}
 
-            <div className="relative flex-1 w-full min-h-0 overflow-hidden">
+            <div className="relative flex-1 w-full min-h-0 overflow-hidden flex items-end">
               {skinny ? (
                 <div
-                  className="absolute inset-y-0 rounded-full bg-white/15 overflow-hidden"
+                  className={`absolute inset-y-0 ${trackRound} bg-white/15 overflow-hidden`}
                   style={{ left: sideInset, right: sideInset }}
                 >
                   <div
-                    className="absolute bottom-0 inset-x-0 rounded-full"
+                    className={`absolute bottom-0 inset-x-0 ${trackRound}`}
                     style={{
                       height: `${barPct}%`,
                       background: look.accentBars ? c.color : '#94a3b8',
@@ -759,7 +953,7 @@ function SurfaceVerticalBars({
                     style={{
                       left: sideInset,
                       right: sideInset,
-                      borderRadius: dense ? 6 : radius,
+                      borderRadius: dense ? denseRadius : radius,
                     }}
                   />
                   <div
@@ -768,7 +962,12 @@ function SurfaceVerticalBars({
                       left: sideInset,
                       right: sideInset,
                       height: `${barPct}%`,
-                      borderRadius: dense ? '6px 6px 4px 4px' : `${radius}px ${radius}px 6px 6px`,
+                      borderRadius:
+                        corners === 'square'
+                          ? 0
+                          : dense
+                            ? '6px 6px 4px 4px'
+                            : `${radius}px ${radius}px 6px 6px`,
                       background: look.accentBars ? c.color : '#94a3b8',
                       opacity: 0.92,
                       transformOrigin: 'bottom center',
@@ -802,8 +1001,7 @@ function SurfaceVerticalBars({
   return (
     <div
       key={motionKey}
-      className="h-full min-h-0 flex flex-col"
-      style={{ justifyContent: compact ? 'flex-end' : 'stretch' }}
+      className="h-full min-h-0 flex flex-col justify-end"
     >
       <div className="min-h-0 w-full" style={{ height: plotH }}>
         {grid}
@@ -842,20 +1040,30 @@ function SurfacePie({
     ? `${hole}, conic-gradient(${stops.join(', ')})`
     : `conic-gradient(${stops.join(', ')})`;
 
-  const labelSize =
-    scale === 'stage'
-      ? 'clamp(13px, 2.1cqi, 20px)'
+  const isStage = scale === 'stage';
+  const isSplit = scale === 'split';
+  const labelSize = isStage
+    ? 'clamp(14px, 2.2cqi, 22px)'
+    : isSplit
+      ? 'clamp(12px, 2.6cqi, 16px)'
       : scale === 'lower'
         ? 'clamp(11px, 2.4cqh, 15px)'
         : 10;
-  const metricSize =
-    scale === 'stage'
-      ? 'clamp(13px, 2cqi, 18px)'
+  const metricSize = isStage
+    ? 'clamp(14px, 2.1cqi, 20px)'
+    : isSplit
+      ? 'clamp(12px, 2.4cqi, 15px)'
       : scale === 'lower'
         ? 'clamp(11px, 2.2cqh, 14px)'
         : 10;
-  const swatch = scale === 'stage' ? 11 : scale === 'lower' ? 9 : 7;
-  const rowGap = scale === 'stage' ? 'clamp(6px, 1.4cqh, 12px)' : scale === 'lower' ? 3 : 2;
+  const swatch = isStage ? 12 : isSplit ? 10 : scale === 'lower' ? 9 : 7;
+  const rowGap = isStage
+    ? 'clamp(10px, 2.2cqh, 18px)'
+    : isSplit
+      ? 'clamp(6px, 1.6cqh, 12px)'
+      : scale === 'lower'
+        ? 3
+        : 2;
 
   const legend = (
     <ul
@@ -863,12 +1071,16 @@ function SurfacePie({
       style={{
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
+        justifyContent: isSplit ? 'flex-end' : 'center',
         gap: rowGap,
-        // Stage: hug the chart. Lower/PiP: fill the legend column.
-        flex: scale === 'stage' ? '0 1 auto' : '1 1 0',
-        maxWidth: scale === 'stage' ? 'min(36cqi, 18rem)' : undefined,
+        listStyle: 'none',
+        margin: 0,
+        padding: 0,
+        flex: isStage ? '1 1 0' : isSplit ? '0 0 auto' : '1 1 0',
+        minWidth: isStage ? 'min(40cqi, 16rem)' : undefined,
+        maxWidth: isStage ? 'min(52cqi, 28rem)' : undefined,
         height: scale === 'lower' ? '100%' : undefined,
+        alignSelf: isStage ? 'stretch' : undefined,
       }}
     >
       {choices.map((c, i) => (
@@ -879,7 +1091,8 @@ function SurfacePie({
             display: 'grid',
             gridTemplateColumns: 'auto minmax(0, 1fr) auto',
             alignItems: 'center',
-            columnGap: scale === 'pip' ? 5 : scale === 'stage' ? 10 : 6,
+            columnGap: scale === 'pip' ? 5 : isStage ? 12 : 8,
+            whiteSpace: 'nowrap',
             ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 120 + i * 50 }),
           }}
         >
@@ -893,14 +1106,13 @@ function SurfacePie({
             }}
           />
           <span
-            className="text-white font-semibold min-w-0"
+            className="text-white font-semibold min-w-0 truncate"
             style={{
               fontSize: labelSize,
-              lineHeight: 1.2,
-              display: '-webkit-box',
-              WebkitLineClamp: scale === 'pip' ? 1 : 2,
-              WebkitBoxOrient: 'vertical',
+              lineHeight: 1.25,
               overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
               textShadow: '0 1px 2px rgba(0,0,0,0.45)',
             }}
           >
@@ -911,7 +1123,9 @@ function SurfacePie({
             style={{
               fontSize: metricSize,
               letterSpacing: '-0.02em',
+              whiteSpace: 'nowrap',
               textShadow: '0 1px 2px rgba(0,0,0,0.45)',
+              paddingLeft: 8,
             }}
           >
             {metricLabel(c, total, look)}
@@ -921,60 +1135,65 @@ function SurfacePie({
     </ul>
   );
 
-  // Stage: full = chart + legend side-by-side; split panel = stacked (narrow column).
-  if (scale === 'stage') {
-    const splitPanel = surfaces.stageLayout === 'split';
-    if (splitPanel) {
-      return (
-        <div
-          key={motionKey}
-          className="h-full w-full min-h-0 flex flex-col items-stretch"
-          style={{ gap: 8, ...surfaceAnim(motion, 'reveal', 'ros-fade-in') }}
-        >
-          <div
-            className="flex justify-center items-center min-h-0"
-            style={{ flex: '1.6 1 0' }}
-          >
-            <div
-              className="rounded-full"
-              style={{
-                height: '100%',
-                aspectRatio: '1',
-                maxWidth: '100%',
-                background: chartBg,
-                boxShadow: '0 0 0 1px rgba(255,255,255,0.14)',
-                ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
-              }}
-            />
-          </div>
-          <div className="min-h-0" style={{ flex: '1 1 0' }}>
-            {legend}
-          </div>
-        </div>
-      );
-    }
+  // Stage: chart left, legend right — one line per option with room to breathe.
+  if (isStage) {
     return (
       <div
         key={motionKey}
-        className="h-full w-full min-h-0 flex items-center justify-center"
-        style={surfaceAnim(motion, 'reveal', 'ros-fade-in')}
+        className="h-full w-full min-h-0"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 0.95fr) minmax(0, 1.05fr)',
+          alignItems: 'center',
+          columnGap: 'clamp(18px, 3.5cqi, 36px)',
+          ...surfaceAnim(motion, 'reveal', 'ros-fade-in'),
+        }}
       >
-        <div
-          className="h-full max-h-full min-h-0 flex items-center"
-          style={{ gap: 'clamp(14px, 2.8cqi, 28px)', maxWidth: '100%' }}
-        >
+        <div className="min-h-0 min-w-0 h-full flex items-center justify-center">
           <div
-            className="rounded-full shrink-0"
+            className="rounded-full"
             style={{
-              height: '100%',
+              height: 'min(100%, 72cqi)',
               width: 'auto',
               aspectRatio: '1',
-              maxWidth: 'min(56cqi, 100%)',
+              maxWidth: '100%',
               background: chartBg,
               boxShadow: '0 0 0 1px rgba(255,255,255,0.14)',
               ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
             }}
           />
+        </div>
+        {legend}
+      </div>
+    );
+  }
+
+  // Split panel: large pie on top; legend hugs the bottom so the chart can grow.
+  if (isSplit) {
+    return (
+      <div
+        key={motionKey}
+        className="h-full w-full min-h-0 flex flex-col items-stretch"
+        style={{ gap: 12, ...surfaceAnim(motion, 'reveal', 'ros-fade-in') }}
+      >
+        <div
+          className="flex justify-center items-center min-h-0"
+          style={{ flex: '1 1 0' }}
+        >
+          <div
+            className="rounded-full"
+            style={{
+              height: 'min(100%, 92%)',
+              width: 'auto',
+              aspectRatio: '1',
+              maxWidth: '100%',
+              background: chartBg,
+              boxShadow: '0 0 0 1px rgba(255,255,255,0.14)',
+              ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
+            }}
+          />
+        </div>
+        <div className="min-h-0 shrink-0" style={{ flex: '0 0 auto' }}>
           {legend}
         </div>
       </div>
@@ -1057,7 +1276,7 @@ function SurfaceWinner({
   const sorted = [...choices].sort((a, b) => b.votes - a.votes);
   const lead = sorted[0];
   const rest = ab ? sorted.slice(0, 2) : sorted.slice(0, Math.min(3, sorted.length));
-  const dense = scale !== 'stage';
+  const dense = scale === 'lower' || scale === 'pip';
 
   if (!lead) return null;
 
@@ -1162,6 +1381,10 @@ function SurfaceWinner({
   );
 }
 
+/**
+ * Broadcast-style race board (election / live vote patterns):
+ * hero “LEADS” callout + chase pack — deliberately not horizontal fill bars.
+ */
 function SurfaceLeaderboard({
   choices,
   style,
@@ -1173,16 +1396,233 @@ function SurfaceLeaderboard({
   motionKey: number;
   scale: SurfaceScale;
 }) {
-  // Ranked race: place badges + fill bars (distinct from plain horizontal).
+  const { look, surfaces } = style;
+  const layout = surfaceLayout(surfaces, scale, style.barThickness);
+  const corners = layout.cornerStyle || 'rounded';
+  const motion = surfaces.motion;
+  const total = choices.reduce((n, c) => n + c.votes, 0) || 1;
   const sorted = [...choices].sort((a, b) => b.votes - a.votes);
+  const leader = sorted[0];
+  const chase = sorted.slice(1);
+  const dense = scale === 'lower' || scale === 'pip';
+  const isSplit = scale === 'split';
+  if (!leader) return null;
+
+  const leaderPct = Math.round((leader.votes / total) * 100);
+  const second = chase[0];
+  const leadMarginPct =
+    second != null ? Math.max(0, Math.round(((leader.votes - second.votes) / total) * 100)) : null;
+  const leadColor = look.accentBars ? leader.color : '#fbbf24';
+  const cardRound = cornerClass(corners, 'rounded-lg');
+  const trackRound = cornerClass(corners, 'rounded-full');
+
   return (
-    <SurfaceHorizontalBars
-      choices={sorted}
-      style={style}
-      ranked
-      motionKey={motionKey}
-      scale={scale}
-    />
+    <div
+      key={motionKey}
+      className="h-full min-h-0"
+      style={{
+        display: 'grid',
+        gridTemplateRows: chase.length ? 'auto minmax(0, 1fr)' : 'auto',
+        gap: dense ? 6 : isSplit ? 10 : 'clamp(8px, 2cqh, 14px)',
+        ...surfaceAnim(motion, 'reveal', 'ros-fade-in'),
+      }}
+    >
+      {/* Hero leader — election “LEADS” treatment */}
+      <div
+        className={`${cardRound} overflow-hidden`}
+        style={{
+          border: `1px solid ${leadColor}55`,
+          background: `linear-gradient(105deg, ${leadColor}28 0%, rgba(255,255,255,0.06) 55%, transparent 100%)`,
+          padding: dense ? '6px 8px' : isSplit ? '8px 10px' : 'clamp(8px, 1.8cqh, 14px) clamp(10px, 1.8cqi, 16px)',
+          ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 40 }),
+        }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p
+              className="m-0 font-black uppercase tracking-[0.18em] text-amber-300/95"
+              style={{ fontSize: dense ? 8 : 'clamp(9px, 1.3cqi, 11px)' }}
+            >
+              Leads
+            </p>
+            <p
+              className="m-0 font-bold text-white truncate"
+              style={{
+                fontSize: dense ? 13 : isSplit ? 15 : 'clamp(16px, 2.8cqi, 28px)',
+                lineHeight: 1.15,
+                marginTop: 2,
+                textShadow: '0 1px 4px rgba(0,0,0,0.45)',
+              }}
+            >
+              {look.showLabels ? leader.label : '—'}
+            </p>
+            {leadMarginPct != null && leadMarginPct > 0 ? (
+              <p
+                className="m-0 text-white/55"
+                style={{
+                  fontSize: dense ? 9 : 'clamp(10px, 1.4cqi, 12px)',
+                  marginTop: 3,
+                }}
+              >
+                +{leadMarginPct} pts ahead of 2nd
+              </p>
+            ) : null}
+          </div>
+          <div className="shrink-0 text-right">
+            {look.showPct ? (
+              <p
+                className="m-0 font-black tabular-nums text-white"
+                style={{
+                  fontSize: dense ? 20 : isSplit ? 24 : 'clamp(22px, 4.5cqi, 42px)',
+                  lineHeight: 1,
+                  color: leadColor,
+                  textShadow: '0 2px 8px rgba(0,0,0,0.4)',
+                }}
+              >
+                {leaderPct}
+                <span
+                  style={{
+                    fontSize: dense ? 11 : 'clamp(11px, 1.8cqi, 16px)',
+                    marginLeft: 2,
+                    opacity: 0.85,
+                  }}
+                >
+                  %
+                </span>
+              </p>
+            ) : null}
+            {look.showCounts ? (
+              <p
+                className="m-0 tabular-nums text-white/55"
+                style={{
+                  fontSize: dense ? 9 : 'clamp(10px, 1.4cqi, 12px)',
+                  marginTop: 3,
+                }}
+              >
+                {leader.votes} votes
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div
+          className={`${trackRound} overflow-hidden`}
+          style={{
+            height: dense ? 3 : 5,
+            marginTop: dense ? 5 : 8,
+            background: 'rgba(255,255,255,0.12)',
+          }}
+        >
+          <div
+            className={`h-full ${trackRound}`}
+            style={{
+              width: `${Math.max(8, leaderPct)}%`,
+              background: leadColor,
+              ...surfaceAnim(motion, 'grow', 'ros-grow-x', {
+                delayMs: 120,
+                origin: 'left center',
+              }),
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Chase pack — always visible rows (not collapsed by flex) */}
+      {chase.length ? (
+        <ul
+          className="m-0 p-0 min-h-0 overflow-y-auto"
+          style={{
+            listStyle: 'none',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: dense ? 3 : isSplit ? 4 : 'clamp(4px, 1cqh, 8px)',
+            justifyContent: 'flex-start',
+          }}
+        >
+          {chase.map((c, i) => {
+            const place = i + 2;
+            const pct = Math.round((c.votes / total) * 100);
+            const vsLeader = Math.max(2, Math.round((c.votes / Math.max(leader.votes, 1)) * 100));
+            return (
+              <li
+                key={c.id}
+                className="min-w-0 shrink-0"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: dense
+                    ? '1.6rem minmax(0, 1fr) auto'
+                    : '2rem minmax(0, 1fr) auto',
+                  alignItems: 'center',
+                  columnGap: dense ? 6 : 'clamp(8px, 1.5cqi, 12px)',
+                  padding: dense ? '3px 4px' : 'clamp(5px, 1cqh, 8px) clamp(6px, 1cqi, 10px)',
+                  borderRadius: cornerRadiusPx(corners, 6),
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  ...surfaceAnim(motion, 'reveal', 'ros-fade-in', {
+                    delayMs: 90 + i * 55,
+                  }),
+                }}
+              >
+                <span
+                  className="tabular-nums font-bold text-white/45 text-center"
+                  style={{ fontSize: dense ? 10 : 'clamp(11px, 1.7cqi, 14px)' }}
+                >
+                  {place}
+                </span>
+                <div className="min-w-0">
+                  <p
+                    className="m-0 text-white font-semibold truncate"
+                    style={{
+                      fontSize: dense ? 10 : 'clamp(12px, 1.9cqi, 17px)',
+                      textShadow: '0 1px 2px rgba(0,0,0,0.4)',
+                    }}
+                  >
+                    {look.showLabels ? c.label : '—'}
+                  </p>
+                  {!dense ? (
+                    <div
+                      className={`${trackRound} overflow-hidden`}
+                      style={{
+                        height: 3,
+                        marginTop: 3,
+                        background: 'rgba(255,255,255,0.1)',
+                        maxWidth: '100%',
+                      }}
+                    >
+                      <div
+                        className={`h-full ${trackRound}`}
+                        style={{
+                          width: `${vsLeader}%`,
+                          background: look.accentBars ? c.color : '#94a3b8',
+                          opacity: 0.85,
+                          ...surfaceAnim(motion, 'grow', 'ros-grow-x', {
+                            delayMs: 140 + i * 50,
+                            origin: 'left center',
+                          }),
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                <span
+                  className="tabular-nums font-bold text-white/80 shrink-0 text-right"
+                  style={{
+                    fontSize: dense ? 10 : 'clamp(12px, 2cqi, 17px)',
+                    minWidth: '3.25ch',
+                  }}
+                >
+                  {look.showPct ? `${pct}%` : look.showCounts ? c.votes : ''}
+                  {look.showPct && look.showCounts && !dense ? (
+                    <span className="text-white/40 font-medium" style={{ marginLeft: 4 }}>
+                      {c.votes}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 
@@ -1262,19 +1702,22 @@ function SurfaceChart({
   );
 }
 
-function stagePlateFrameStyle(surfaces: WebPollDisplayStyle['surfaces']): React.CSSProperties {
-  const split = surfaces.stageLayout === 'split';
-  const widthPct = surfaces.stageSplitSize === 'third' ? 33.333 : 50;
-  const side = surfaces.stageSplitSide === 'left' ? 'left' : 'right';
-  if (!split) {
+function stagePlateFrameStyle(
+  surfaces: WebPollDisplayStyle['surfaces'],
+  panel: 'full' | 'split'
+): React.CSSProperties {
+  if (panel !== 'split') {
     return { inset: '4%' };
   }
+  const widthPct = surfaces.stageSplitSize === 'third' ? 33.333 : 50;
+  const side = surfaces.stageSplitSide === 'left' ? 'left' : 'right';
+  // Full 16∶9 height (top → bottom); width/side still from Split controls.
   return {
-    top: '4%',
-    bottom: '4%',
-    width: `calc(${widthPct}% - 2%)`,
-    left: side === 'left' ? '2%' : 'auto',
-    right: side === 'right' ? '2%' : 'auto',
+    top: 0,
+    bottom: 0,
+    width: `${widthPct}%`,
+    left: side === 'left' ? 0 : 'auto',
+    right: side === 'right' ? 0 : 'auto',
   };
 }
 
@@ -1284,74 +1727,123 @@ function StagePlate({
   pollType,
   style,
   motionKey,
+  panel = 'full',
 }: {
   question: string;
   choices: Choice[];
   pollType: WebPollType;
   style: WebPollDisplayStyle;
   motionKey: number;
+  /** Full stage plate vs dedicated Split surface */
+  panel?: 'full' | 'split';
 }) {
   const total = choices.reduce((n, c) => n + c.votes, 0) || 1;
-  const bandPct = stageBandHeightPct(style.barThickness);
   const { surfaces } = style;
-  const position = surfaces.stagePosition || 'mid';
+  const isVertical = style.resultStyle === 'vertical';
+  const isSplit = panel === 'split';
+  // Vertical bars always sit on the lower baseline and grow upward.
+  const position = isVertical || isSplit ? 'lower' : surfaces.stagePosition || 'mid';
   const motion = surfaces.motion;
-  const showTitle = surfaces.showTitle !== false;
-  const isSplit = surfaces.stageLayout === 'split';
-  // Band height is for bar stacks only — pie/donut/winner need the full body.
+  const chartScale: SurfaceScale = isSplit ? 'split' : 'stage';
+  const layout = surfaceLayout(surfaces, chartScale, style.barThickness);
+  const showTitle = layout.showTitle !== false;
+  const showVoteCount = layout.showVoteCount !== false;
+  const showHeader = showTitle || showVoteCount;
+  const titleAlign = resolveTitleAlign(layout.titleAlign);
+  // Band height follows bar thickness on Stage and Split (horizontal / histogram).
+  // Leaderboard / vertical skip this so their own layouts keep full body height.
   const useBand =
-    !isSplit &&
-    (style.resultStyle === 'bars' ||
-      style.resultStyle === 'vertical' ||
-      style.resultStyle === 'leaderboard' ||
-      style.resultStyle === 'histogram');
+    !isVertical &&
+    (style.resultStyle === 'bars' || style.resultStyle === 'histogram');
+  const bandPct = stageBandHeightPct(layout.thickness);
+
+  const outsetBorder = plateOutsetBorderShadow(layout);
+  const plateRound = isSplit ? '' : cornerClass(layout.cornerStyle, 'rounded-lg');
 
   return (
     <div
       key={motionKey}
-      className="absolute rounded-lg overflow-hidden"
+      className={`absolute ${plateRound}`}
       style={{
-        ...stagePlateFrameStyle(surfaces),
-        display: 'grid',
-        gridTemplateRows: showTitle ? 'auto 1fr' : '1fr',
-        gap: showTitle ? '3%' : 0,
-        padding: isSplit ? '4% 5%' : '3.5% 4% 4%',
-        boxSizing: 'border-box',
-        background: surfaces.showBackground === false ? 'transparent' : 'rgba(7, 11, 20, 0.82)',
-        border:
-          surfaces.showBorder === false
-            ? '1px solid transparent'
-            : '1px solid rgba(255,255,255,0.12)',
+        ...stagePlateFrameStyle(surfaces, panel),
+        // Outset stroke via box-shadow (outside the fill). Keep overflow off this
+        // node so the stroke is not clipped; clip content on the inner wrapper.
+        background: plateBackgroundCss(layout),
+        border: '0 solid transparent',
+        boxShadow: outsetBorder,
         color: '#fff',
         containerType: 'size',
-        backdropFilter: surfaces.showBackground === false ? undefined : 'blur(2px)',
+        backdropFilter: layout.showBackground === false ? undefined : 'blur(2px)',
         ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { duration: '0.9s' }),
       }}
     >
-      {showTitle ? (
+      <div
+        className={`h-full w-full min-h-0 overflow-hidden ${plateRound}`}
+        style={{
+          display: 'grid',
+          gridTemplateRows: showHeader ? 'auto 1fr' : '1fr',
+          gap: showHeader ? '3%' : 0,
+          padding: isSplit ? '4% 5%' : '3.5% 4% 4%',
+          boxSizing: 'border-box',
+        }}
+      >
+      {showHeader ? (
         <div
-          className="min-h-0 overflow-hidden flex items-end justify-between gap-3"
-          style={surfaceAnim(motion, 'reveal', 'ros-fade-in', { duration: '1.05s', delayMs: 40 })}
+          className="min-h-0 overflow-hidden w-full"
+          style={{
+            // Single mid-aligned row — Votes on/off must not nudge Title vertically.
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent:
+              titleAlign === 'center'
+                ? 'center'
+                : titleAlign === 'right'
+                  ? 'flex-end'
+                  : showTitle && showVoteCount
+                    ? 'space-between'
+                    : 'flex-start',
+            gap: 'clamp(10px, 1.8cqi, 18px)',
+            ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { duration: '1.05s', delayMs: 40 }),
+          }}
         >
-          <p
-            className="m-0 font-semibold min-w-0 flex-1"
-            style={{
-              fontSize: 'clamp(16px, 3.2cqi, 36px)',
-              lineHeight: 1.15,
-              display: '-webkit-box',
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-            }}
-          >
-            {question}
-          </p>
-          <p
-            className="m-0 shrink-0 tabular-nums text-white/45 pb-1"
-            style={{ fontSize: 'clamp(11px, 1.7cqi, 15px)' }}
-          >
-            {total} votes
-          </p>
+          {showTitle ? (
+            <p
+              className="m-0 font-semibold min-w-0"
+              style={{
+                fontSize: 'clamp(16px, 3.2cqi, 36px)',
+                lineHeight: 1.15,
+                textAlign:
+                  titleAlign === 'center' ? 'center' : titleAlign === 'right' ? 'right' : 'left',
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                // Grow only when sharing the row left↔right; stay intrinsic for center cluster.
+                flex:
+                  titleAlign === 'left' && showTitle && showVoteCount
+                    ? '1 1 auto'
+                    : titleAlign === 'center'
+                      ? '0 1 auto'
+                      : '0 1 auto',
+                maxWidth: titleAlign === 'center' ? 'min(62cqi, 24rem)' : undefined,
+              }}
+            >
+              {question}
+            </p>
+          ) : null}
+          {showVoteCount ? (
+            <p
+              className="m-0 shrink-0 tabular-nums text-white/45"
+              style={{
+                fontSize: 'clamp(12px, 1.8cqi, 16px)',
+                lineHeight: 1.15,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {total} votes
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -1368,9 +1860,10 @@ function StagePlate({
             style={style}
             pollType={pollType}
             motionKey={motionKey}
-            scale="stage"
+            scale={chartScale}
           />
         </div>
+      </div>
       </div>
     </div>
   );
@@ -1382,12 +1875,14 @@ function StagePreview({
   pollType,
   style,
   motionKey,
+  panel = 'full',
 }: {
   question: string;
   choices: Choice[];
   pollType: WebPollType;
   style: WebPollDisplayStyle;
   motionKey: number;
+  panel?: 'full' | 'split';
 }) {
   return (
     <ProgramFrame>
@@ -1397,6 +1892,7 @@ function StagePreview({
         pollType={pollType}
         style={style}
         motionKey={motionKey}
+        panel={panel}
       />
     </ProgramFrame>
   );
@@ -1419,7 +1915,10 @@ function LowerPlate({
   const { surfaces } = style;
   const motion = surfaces.motion;
   const overflow = surfaces.lowerOverflow;
-  const showTitle = surfaces.showTitle !== false;
+  const layout = surfaceLayout(surfaces, 'lower', style.barThickness);
+  const showTitle = layout.showTitle !== false;
+  const showVoteCount = layout.showVoteCount !== false;
+  const titleAlign = resolveTitleAlign(layout.titleAlign);
   const sorted =
     style.resultStyle === 'leaderboard' || style.resultStyle === 'winner'
       ? [...choices].sort((a, b) => b.votes - a.votes)
@@ -1430,46 +1929,73 @@ function LowerPlate({
     style.resultStyle === 'pie' ||
     style.resultStyle === 'donut' ||
     style.resultStyle === 'vertical' ||
+    style.resultStyle === 'leaderboard' ||
     style.resultStyle === 'winner' ||
     style.resultStyle === 'ab'
       ? sorted
       : sorted.slice(0, Math.min(pageSize, sorted.length));
 
+  const outsetBorder = plateOutsetBorderShadow(layout);
+  const bandH = lowerBandHeightPct(surfaces.lowerHeight);
+  const plateRound = cornerClass(layout.cornerStyle, 'rounded-md');
+
   return (
     <div
       key={motionKey}
-      className="absolute inset-x-[4%] bottom-[7%] h-[30%] rounded-md overflow-hidden flex shadow-2xl"
+      className={`absolute inset-x-[4%] bottom-[7%] ${plateRound} flex`}
       style={{
-        background:
-          surfaces.showBackground === false ? 'transparent' : 'rgba(2, 6, 23, 0.88)',
-        border:
-          surfaces.showBorder === false
-            ? '1px solid transparent'
-            : '1px solid rgba(255,255,255,0.15)',
-        backdropFilter: surfaces.showBackground === false ? undefined : 'blur(6px)',
+        height: `${bandH}%`,
+        background: plateBackgroundCss(layout),
+        border: '0 solid transparent',
+        boxShadow: [outsetBorder, '0 18px 40px rgba(0,0,0,0.45)'].filter(Boolean).join(', '),
+        backdropFilter: layout.showBackground === false ? undefined : 'blur(6px)',
         ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { duration: '1s' }),
       }}
     >
-      {surfaces.showBorder !== false || surfaces.showBackground !== false ? (
-        <div className="w-1.5 shrink-0" style={{ background: accent }} />
-      ) : null}
-      <div className="flex-1 min-w-0 px-2.5 py-1.5 flex flex-col gap-1 min-h-0">
-        {showTitle ? (
-          <p
-            className="text-white font-medium truncate text-xs shrink-0"
-            style={surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 50 })}
-          >
-            {question}
-          </p>
+      <div className={`flex flex-1 min-w-0 min-h-0 overflow-hidden ${plateRound}`}>
+        {layout.showBorder !== false || layout.showBackground !== false ? (
+          <div className="w-1.5 shrink-0" style={{ background: accent }} />
         ) : null}
-        <div className="flex-1 min-h-0">
-          <SurfaceChart
-            choices={visible}
-            style={style}
-            pollType={pollType}
-            motionKey={motionKey}
-            scale="lower"
-          />
+        <div className="flex-1 min-w-0 px-2.5 py-1.5 flex flex-col gap-1 min-h-0">
+          {showTitle || showVoteCount ? (
+            <div
+              className="flex items-center gap-2 shrink-0 min-w-0"
+              style={{
+                justifyContent:
+                  titleAlign === 'center'
+                    ? 'center'
+                    : titleAlign === 'right'
+                      ? 'flex-end'
+                      : showTitle && showVoteCount
+                        ? 'space-between'
+                        : 'flex-start',
+                ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 50 }),
+              }}
+            >
+              {showTitle ? (
+                <p
+                  className="text-white font-medium truncate text-xs min-w-0"
+                  style={{ textAlign: titleAlign }}
+                >
+                  {question}
+                </p>
+              ) : null}
+              {showVoteCount ? (
+                <p className="text-white/45 tabular-nums text-[10px] shrink-0">
+                  {choices.reduce((n, c) => n + c.votes, 0)} votes
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="flex-1 min-h-0">
+            <SurfaceChart
+              choices={visible}
+              style={style}
+              pollType={pollType}
+              motionKey={motionKey}
+              scale="lower"
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -1518,52 +2044,81 @@ function PipPlate({
   const { surfaces } = style;
   const motion = surfaces.motion;
   const widthPct = PIP_WIDTH[surfaces.pipScale] || 24;
-  const showTitle = surfaces.showTitle !== false;
+  const layout = surfaceLayout(surfaces, 'pip', style.barThickness);
+  const showTitle = layout.showTitle !== false;
+  const showVoteCount = layout.showVoteCount !== false;
+  const titleAlign = resolveTitleAlign(layout.titleAlign);
   const sorted =
     style.resultStyle === 'leaderboard' || style.resultStyle === 'winner'
       ? [...choices].sort((a, b) => b.votes - a.votes)
       : choices;
 
+  const outsetBorder = plateOutsetBorderShadow(layout);
+  const plateRound = cornerClass(layout.cornerStyle, 'rounded-md');
+
   return (
     <div
       key={motionKey}
-      className="absolute aspect-[4/3] rounded-md overflow-hidden shadow-2xl flex flex-col"
+      className={`absolute aspect-[4/3] ${plateRound} flex flex-col`}
       style={{
         ...pipPositionStyle(surfaces.pipPlacement),
         width: `${widthPct}%`,
-        background:
-          surfaces.showBackground === false ? 'transparent' : 'rgba(2, 6, 23, 0.9)',
-        border:
-          surfaces.showBorder === false
-            ? '1px solid transparent'
-            : '1px solid rgba(255,255,255,0.2)',
+        background: plateBackgroundCss(layout),
+        border: '0 solid transparent',
+        boxShadow: [outsetBorder, '0 18px 40px rgba(0,0,0,0.45)'].filter(Boolean).join(', '),
         ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { duration: '1s' }),
       }}
     >
-      {showTitle ? (
-        <div
-          className="px-2 pt-1.5 pb-1 shrink-0"
-          style={{
-            borderBottom:
-              surfaces.showBorder === false
-                ? undefined
-                : '1px solid rgba(255,255,255,0.1)',
-            ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 40 }),
-          }}
-        >
-          <p className="text-[10px] text-white font-medium leading-snug line-clamp-2">
-            {question}
-          </p>
+      <div className={`flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden ${plateRound}`}>
+        {showTitle || showVoteCount ? (
+          <div
+            className="px-2 pt-1.5 pb-1 shrink-0"
+            style={{
+              borderBottom:
+                layout.showBorder === false
+                  ? undefined
+                  : '1px solid rgba(255,255,255,0.1)',
+              ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 40 }),
+            }}
+          >
+            <div
+              className="flex items-center gap-1.5 min-w-0"
+              style={{
+                justifyContent:
+                  titleAlign === 'center'
+                    ? 'center'
+                    : titleAlign === 'right'
+                      ? 'flex-end'
+                      : showTitle && showVoteCount
+                        ? 'space-between'
+                        : 'flex-start',
+              }}
+            >
+              {showTitle ? (
+                <p
+                  className="text-[10px] text-white font-medium leading-snug line-clamp-2 min-w-0"
+                  style={{ textAlign: titleAlign }}
+                >
+                  {question}
+                </p>
+              ) : null}
+              {showVoteCount ? (
+                <p className="text-white/45 tabular-nums text-[9px] shrink-0">
+                  {choices.reduce((n, c) => n + c.votes, 0)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        <div className="flex-1 px-2 py-1.5 min-h-0">
+          <SurfaceChart
+            choices={sorted}
+            style={style}
+            pollType={pollType}
+            motionKey={motionKey}
+            scale="pip"
+          />
         </div>
-      ) : null}
-      <div className="flex-1 px-2 py-1.5 min-h-0">
-        <SurfaceChart
-          choices={sorted}
-          style={style}
-          pollType={pollType}
-          motionKey={motionKey}
-          scale="pip"
-        />
       </div>
     </div>
   );
@@ -1595,7 +2150,7 @@ function PipPreview({
   );
 }
 
-export type BroadcastSurfaceKind = 'stage' | 'lower' | 'pip';
+export type BroadcastSurfaceKind = 'stage' | 'split' | 'lower' | 'pip';
 
 /** Full-viewport transparent overlay for OBS / vMix browser sources. */
 export function WebPollBroadcastSurface({
@@ -1637,6 +2192,7 @@ export function WebPollBroadcastSurface({
         pollType={pollType}
         style={style}
         motionKey={motionKey}
+        panel={surface === 'split' ? 'split' : 'full'}
       />
     );
 
@@ -1660,11 +2216,21 @@ export default function WebPollDesignEditor({
   const showBarThickness =
     value.resultStyle === 'bars' ||
     value.resultStyle === 'vertical' ||
-    value.resultStyle === 'leaderboard' ||
     value.resultStyle === 'histogram';
   const showVerticalScale = value.resultStyle === 'vertical';
   // Thickness belongs with surfaces (stage / lower / PiP), not Results or live rollup.
   const [preview, setPreview] = useState<PreviewSurface>('stage');
+  // Grey out surface controls that don’t change the active preview tab / layout.
+  const thicknessLive =
+    showBarThickness && preview !== 'results';
+  const stagePosLive =
+    preview === 'stage' && !showVerticalScale;
+  const splitLive = preview === 'split';
+  const lowerLive = preview === 'lower';
+  const lowerOverflowLive =
+    lowerLive &&
+    (value.resultStyle === 'bars' || value.resultStyle === 'leaderboard');
+  const pipLive = preview === 'pip';
   const [motionKey, setMotionKey] = useState(0);
   const [fakeResults, setFakeResults] = useState(true);
   const [fakeSeed, setFakeSeed] = useState(0);
@@ -1692,8 +2258,58 @@ export default function WebPollDesignEditor({
     onChange(next);
   };
 
-  const setThickness = (barThickness: BarThicknessId) => {
-    patch({ barThickness, barStyle: barStyleFromThickness(barThickness) });
+  const activeBarKey: SurfaceBarKey | null =
+    preview === 'stage' || preview === 'split' || preview === 'lower' || preview === 'pip'
+      ? preview
+      : null;
+  const chromeLive = activeBarKey != null;
+  const activeBar = activeBarKey
+    ? surfaceLayout(value.surfaces, activeBarKey, value.barThickness)
+    : null;
+
+  const ensureLayouts = () => ({
+    stage: surfaceLayout(value.surfaces, 'stage', value.barThickness),
+    split: surfaceLayout(value.surfaces, 'split', value.barThickness),
+    lower: surfaceLayout(value.surfaces, 'lower', value.barThickness),
+    pip: surfaceLayout(value.surfaces, 'pip', value.barThickness),
+  });
+
+  const patchSurfaceLayout = (partial: Partial<SurfaceLayout>) => {
+    if (!activeBarKey) return;
+    const layout = ensureLayouts();
+    const nextEntry: SurfaceLayout = {
+      ...surfaceLayout(value.surfaces, activeBarKey, value.barThickness),
+      ...partial,
+    };
+    layout[activeBarKey] = nextEntry;
+    // Stage edits also refresh legacy globals (Results preview + older readers).
+    const syncGlobals =
+      activeBarKey === 'stage'
+        ? {
+            showTitle: nextEntry.showTitle,
+            showVoteCount: nextEntry.showVoteCount,
+            titleAlign: nextEntry.titleAlign,
+            showBackground: nextEntry.showBackground,
+            showBorder: nextEntry.showBorder,
+            backgroundColor: nextEntry.backgroundColor,
+            backgroundOpacity: nextEntry.backgroundOpacity,
+            borderColor: nextEntry.borderColor,
+            borderOpacity: nextEntry.borderOpacity,
+            borderWidthPx: nextEntry.borderWidthPx,
+          }
+        : {};
+    const nextGlobalThickness =
+      activeBarKey === 'stage' && partial.thickness
+        ? {
+            barThickness: partial.thickness,
+            barStyle: barStyleFromThickness(partial.thickness),
+          }
+        : {};
+    onChange({
+      ...value,
+      ...nextGlobalThickness,
+      surfaces: { ...value.surfaces, ...syncGlobals, layout },
+    });
   };
 
   const selectCls =
@@ -1707,6 +2323,7 @@ export default function WebPollDesignEditor({
             [
               { id: 'results', label: 'Results' },
               { id: 'stage', label: 'Stage' },
+              { id: 'split', label: 'Split' },
               { id: 'lower', label: 'Lower' },
               { id: 'pip', label: 'PiP' },
             ] as const
@@ -1763,6 +2380,17 @@ export default function WebPollDesignEditor({
           pollType={pollType}
           style={value}
           motionKey={motionKey}
+          panel="full"
+        />
+      ) : null}
+      {preview === 'split' ? (
+        <StagePreview
+          question={question}
+          choices={choices}
+          pollType={pollType}
+          style={value}
+          motionKey={motionKey}
+          panel="split"
         />
       ) : null}
       {preview === 'lower' ? (
@@ -1805,7 +2433,17 @@ export default function WebPollDesignEditor({
                 {styles.length > 1 ? (
                   <select
                     value={value.resultStyle}
-                    onChange={(e) => patch({ resultStyle: e.target.value as ResultStyleId })}
+                    onChange={(e) => {
+                      const resultStyle = e.target.value as ResultStyleId;
+                      if (resultStyle === 'vertical') {
+                        patch({
+                          resultStyle,
+                          surfaces: { ...value.surfaces, stagePosition: 'lower' },
+                        });
+                      } else {
+                        patch({ resultStyle });
+                      }
+                    }}
                     className={`${selectCls} flex-1 min-w-0`}
                   >
                     {styles.map((s) => (
@@ -1839,7 +2477,8 @@ export default function WebPollDesignEditor({
                     ))}
                   </div>
                   <p className="text-[10px] text-slate-500">
-                    Tall fills the chart; compact shortens the plot on Results and surfaces.
+                    Tall fills the stage body from the lower baseline; compact is a shorter
+                    bottom-aligned plot.
                   </p>
                 </div>
               ) : null}
@@ -1885,28 +2524,67 @@ export default function WebPollDesignEditor({
                 Surfaces
               </span>
               <span className="text-[11px] text-slate-500">
-                {showBarThickness ? value.barThickness : value.surfaces.motion} ·{' '}
-                {openSurfaces ? 'Hide' : 'Show'}
+                {showBarThickness && activeBar
+                  ? `${activeBarKey} · ${activeBar.thickness}`
+                  : value.surfaces.motion}{' '}
+                · {openSurfaces ? 'Hide' : 'Show'}
               </span>
             </button>
             {openSurfaces ? (
               <div className="px-2.5 pb-2.5 border-t border-slate-800 pt-2 space-y-2.5">
                 {showBarThickness ? (
-                  <div>
+                  <div className={thicknessLive ? '' : 'opacity-60'}>
                     <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
                       Bar thickness
+                      {activeBarKey ? ` · ${activeBarKey}` : ''}
                     </p>
                     <p className="text-[10px] text-slate-500 mb-1.5">
-                      Horizontal: row weight. Vertical: column width. Surfaces only — not Results
-                      or live rollup.
+                      {thicknessLive
+                        ? value.resultStyle === 'vertical'
+                          ? `Column width for ${activeBarKey} only.`
+                          : `Row size for ${activeBarKey} only — switch preview tabs to set each surface.`
+                        : preview === 'results'
+                          ? 'Greyed — pick Stage / Split / Lower / PiP to edit that surface.'
+                          : 'Greyed — not used by this chart style.'}
                     </p>
                     <div className="flex flex-wrap gap-1">
                       {BAR_THICKNESS_OPTIONS.map((opt) => (
                         <Chip
                           key={opt.id}
-                          active={value.barThickness === opt.id}
-                          title={opt.hint}
-                          onClick={() => setThickness(opt.id)}
+                          active={activeBar?.thickness === opt.id}
+                          disabled={!thicknessLive}
+                          title={
+                            thicknessLive
+                              ? opt.hint
+                              : 'Does not affect the current preview layout'
+                          }
+                          onClick={() => patchSurfaceLayout({ thickness: opt.id })}
+                        >
+                          {opt.label}
+                        </Chip>
+                      ))}
+                    </div>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500 mt-2.5 mb-1">
+                      Row gap (Y)
+                      {activeBarKey ? ` · ${activeBarKey}` : ''}
+                    </p>
+                    <p className="text-[10px] text-slate-500 mb-1.5">
+                      {thicknessLive
+                        ? 'Space between items on this surface.'
+                        : 'Greyed — switch to a bar surface preview.'}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {BAR_GAP_OPTIONS.map((opt) => (
+                        <Chip
+                          key={opt.id}
+                          active={activeBar?.gap === opt.id}
+                          disabled={!thicknessLive}
+                          title={
+                            thicknessLive
+                              ? opt.hint
+                              : 'Does not affect the current preview layout'
+                          }
+                          onClick={() => patchSurfaceLayout({ gap: opt.id })}
                         >
                           {opt.label}
                         </Chip>
@@ -1914,34 +2592,58 @@ export default function WebPollDesignEditor({
                     </div>
                   </div>
                 ) : null}
-                <div>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                    Stage layout
-                  </p>
-                  <div className="flex flex-wrap gap-1 mb-1.5">
-                    {STAGE_LAYOUT_OPTIONS.map((opt) => (
-                      <Chip
-                        key={opt.id}
-                        active={(value.surfaces.stageLayout || 'full') === opt.id}
-                        onClick={() =>
-                          patch({
-                            surfaces: {
-                              ...value.surfaces,
-                              stageLayout: opt.id as StageLayoutId,
-                            },
-                          })
-                        }
-                      >
-                        {opt.label}
-                      </Chip>
-                    ))}
-                  </div>
-                  {(value.surfaces.stageLayout || 'full') === 'split' ? (
-                    <div className="flex flex-wrap gap-1 mb-1.5">
+                <div className="space-y-2">
+                  {showVerticalScale ? (
+                    <p className="text-[10px] text-slate-500">
+                      Vertical bars stay on the lower baseline and grow upward on Stage.
+                    </p>
+                  ) : (
+                    <div className={stagePosLive ? '' : 'opacity-60'}>
+                      <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                        Stage position
+                      </p>
+                      <div className="flex flex-wrap gap-1">
+                        {STAGE_POSITION_OPTIONS.map((opt) => (
+                          <Chip
+                            key={opt.id}
+                            active={(value.surfaces.stagePosition || 'mid') === opt.id}
+                            disabled={!stagePosLive}
+                            title={
+                              stagePosLive
+                                ? undefined
+                                : 'Only affects the Stage preview (full layout)'
+                            }
+                            onClick={() =>
+                              patch({
+                                surfaces: {
+                                  ...value.surfaces,
+                                  stagePosition: opt.id as StagePositionId,
+                                },
+                              })
+                            }
+                          >
+                            {opt.label}
+                          </Chip>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className={splitLive ? '' : 'opacity-60'}>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                      Split surface
+                    </p>
+                    <p className="text-[10px] text-slate-500 mb-1.5">
+                      {splitLive
+                        ? 'Left/right panel size and side.'
+                        : 'Greyed — switch preview to Split to edit.'}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
                       {STAGE_SPLIT_SIZE_OPTIONS.map((opt) => (
                         <Chip
                           key={opt.id}
                           active={(value.surfaces.stageSplitSize || 'half') === opt.id}
+                          disabled={!splitLive}
+                          title={splitLive ? undefined : 'Only affects the Split preview'}
                           onClick={() =>
                             patch({
                               surfaces: {
@@ -1958,6 +2660,8 @@ export default function WebPollDesignEditor({
                         <Chip
                           key={opt.id}
                           active={(value.surfaces.stageSplitSide || 'right') === opt.id}
+                          disabled={!splitLive}
+                          title={splitLive ? undefined : 'Only affects the Split preview'}
                           onClick={() =>
                             patch({
                               surfaces: {
@@ -1971,53 +2675,32 @@ export default function WebPollDesignEditor({
                         </Chip>
                       ))}
                     </div>
-                  ) : (
-                    <>
-                      <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                        Stage position
-                      </p>
-                      <div className="flex flex-wrap gap-1">
-                        {STAGE_POSITION_OPTIONS.map((opt) => (
-                          <Chip
-                            key={opt.id}
-                            active={(value.surfaces.stagePosition || 'mid') === opt.id}
-                            onClick={() =>
-                              patch({
-                                surfaces: {
-                                  ...value.surfaces,
-                                  stagePosition: opt.id as StagePositionId,
-                                },
-                              })
-                            }
-                          >
-                            {opt.label}
-                          </Chip>
-                        ))}
-                      </div>
-                    </>
-                  )}
+                  </div>
                 </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                <div className={`space-y-2 ${chromeLive ? '' : 'opacity-60'}`}>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500">
                     Plate chrome
+                    {activeBarKey ? ` · ${activeBarKey}` : ''}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {chromeLive
+                      ? 'Title, votes, border, and fill for this surface only — switch tabs to set each.'
+                      : 'Greyed — pick Stage / Split / Lower / PiP to edit that surface.'}
                   </p>
                   <div className="flex flex-wrap gap-1">
                     {(
                       [
                         { key: 'showBackground' as const, label: 'Background' },
                         { key: 'showBorder' as const, label: 'Border' },
-                        { key: 'showTitle' as const, label: 'Title' },
                       ] as const
                     ).map((opt) => (
                       <Chip
                         key={opt.key}
-                        active={value.surfaces[opt.key] !== false}
+                        active={activeBar?.[opt.key] !== false}
+                        disabled={!chromeLive}
                         onClick={() =>
-                          patch({
-                            surfaces: {
-                              ...value.surfaces,
-                              [opt.key]: value.surfaces[opt.key] === false,
-                            },
+                          patchSurfaceLayout({
+                            [opt.key]: activeBar?.[opt.key] === false,
                           })
                         }
                       >
@@ -2025,6 +2708,157 @@ export default function WebPollDesignEditor({
                       </Chip>
                     ))}
                   </div>
+                  <div>
+                    <p className="text-[10px] text-slate-500 mb-1">Corners</p>
+                    <div className="flex flex-wrap gap-1">
+                      {CORNER_STYLE_OPTIONS.map((opt) => (
+                        <Chip
+                          key={opt.id}
+                          active={(activeBar?.cornerStyle || 'rounded') === opt.id}
+                          disabled={!chromeLive}
+                          title={chromeLive ? opt.hint : 'Pick a surface preview first'}
+                          onClick={() =>
+                            patchSurfaceLayout({ cornerStyle: opt.id as CornerStyleId })
+                          }
+                        >
+                          {opt.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-slate-500 mb-1">Header</p>
+                    <div className="flex flex-wrap gap-1">
+                      <Chip
+                        active={activeBar?.showTitle !== false}
+                        disabled={!chromeLive}
+                        onClick={() =>
+                          patchSurfaceLayout({
+                            showTitle: activeBar?.showTitle === false,
+                          })
+                        }
+                      >
+                        Title
+                      </Chip>
+                      <Chip
+                        active={activeBar?.showVoteCount !== false}
+                        disabled={!chromeLive}
+                        onClick={() =>
+                          patchSurfaceLayout({
+                            showVoteCount: activeBar?.showVoteCount === false,
+                          })
+                        }
+                      >
+                        Votes
+                      </Chip>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Per surface — e.g. Stage on, Lower off.
+                    </p>
+                  </div>
+                  {activeBar?.showTitle !== false || activeBar?.showVoteCount !== false ? (
+                    <div>
+                      <p className="text-[10px] text-slate-500 mb-1">Header align</p>
+                      <div className="flex flex-wrap gap-1">
+                        {TITLE_ALIGN_OPTIONS.map((opt) => (
+                          <Chip
+                            key={opt.id}
+                            active={resolveTitleAlign(activeBar?.titleAlign) === opt.id}
+                            disabled={!chromeLive}
+                            onClick={() => patchSurfaceLayout({ titleAlign: opt.id })}
+                          >
+                            {opt.label}
+                          </Chip>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  {activeBar?.showBackground !== false ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-slate-500">BG color</span>
+                        <input
+                          type="color"
+                          disabled={!chromeLive}
+                          value={activeBar?.backgroundColor || '#070b14'}
+                          onChange={(e) =>
+                            patchSurfaceLayout({ backgroundColor: e.target.value })
+                          }
+                          className="h-8 w-full rounded border border-slate-600 bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-slate-500">
+                          BG opacity · {activeBar?.backgroundOpacity ?? 82}%
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          disabled={!chromeLive}
+                          value={activeBar?.backgroundOpacity ?? 82}
+                          onChange={(e) =>
+                            patchSurfaceLayout({
+                              backgroundOpacity: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-sky-500"
+                        />
+                      </label>
+                    </div>
+                  ) : null}
+                  {activeBar?.showBorder !== false ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-slate-500">Border color</span>
+                        <input
+                          type="color"
+                          disabled={!chromeLive}
+                          value={activeBar?.borderColor || '#ffffff'}
+                          onChange={(e) =>
+                            patchSurfaceLayout({ borderColor: e.target.value })
+                          }
+                          className="h-8 w-full rounded border border-slate-600 bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-slate-500">
+                          Border opacity · {activeBar?.borderOpacity ?? 14}%
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          disabled={!chromeLive}
+                          value={activeBar?.borderOpacity ?? 14}
+                          onChange={(e) =>
+                            patchSurfaceLayout({
+                              borderOpacity: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-sky-500"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5 col-span-2">
+                        <span className="text-[10px] text-slate-500">
+                          Border thickness · {activeBar?.borderWidthPx ?? 1}px
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={16}
+                          disabled={!chromeLive}
+                          value={activeBar?.borderWidthPx ?? 1}
+                          onChange={(e) =>
+                            patchSurfaceLayout({
+                              borderWidthPx: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-sky-500"
+                        />
+                      </label>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="flex flex-col gap-0.5 col-span-2">
@@ -2048,7 +2882,34 @@ export default function WebPollDesignEditor({
                       <option value="grow">Fade + grow — same on all surfaces</option>
                     </select>
                   </label>
-                  <label className="flex flex-col gap-0.5">
+                  <div className={`flex flex-col gap-0.5 ${lowerLive ? '' : 'opacity-50'}`}>
+                    <span className="text-[10px] uppercase tracking-wide text-slate-500">
+                      Lower height
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {LOWER_HEIGHT_OPTIONS.map((opt) => (
+                        <Chip
+                          key={opt.id}
+                          active={(value.surfaces.lowerHeight || 'standard') === opt.id}
+                          disabled={!lowerLive}
+                          title={lowerLive ? opt.hint : 'Only affects the Lower preview'}
+                          onClick={() =>
+                            patch({
+                              surfaces: {
+                                ...value.surfaces,
+                                lowerHeight: opt.id as LowerHeightId,
+                              },
+                            })
+                          }
+                        >
+                          {opt.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
+                  <label
+                    className={`flex flex-col gap-0.5 ${lowerOverflowLive ? '' : 'opacity-50'}`}
+                  >
                     <span className="text-[10px] uppercase tracking-wide text-slate-500">
                       Lower overflow
                     </span>
@@ -2064,20 +2925,18 @@ export default function WebPollDesignEditor({
                         })
                       }
                       className={selectCls}
-                      disabled={
-                        value.resultStyle !== 'bars' && value.resultStyle !== 'leaderboard'
-                      }
+                      disabled={!lowerOverflowLive}
                       title={
-                        value.resultStyle === 'bars' || value.resultStyle === 'leaderboard'
+                        lowerOverflowLive
                           ? 'How Lower handles many options'
-                          : 'Only applies to horizontal bars / leaderboard on Lower'
+                          : 'Only affects Lower preview with bars / leaderboard'
                       }
                     >
                       <option value="squeeze">Squeeze all</option>
                       <option value="rotate">Cap at 4</option>
                     </select>
                   </label>
-                  <label className="flex flex-col gap-0.5">
+                  <label className={`flex flex-col gap-0.5 ${pipLive ? '' : 'opacity-50'}`}>
                     <span className="text-[10px] uppercase tracking-wide text-slate-500">
                       PiP place
                     </span>
@@ -2093,6 +2952,8 @@ export default function WebPollDesignEditor({
                         })
                       }
                       className={selectCls}
+                      disabled={!pipLive}
+                      title={pipLive ? undefined : 'Only affects the PiP preview'}
                     >
                       <option value="br">Bottom right</option>
                       <option value="bl">Bottom left</option>
@@ -2100,7 +2961,7 @@ export default function WebPollDesignEditor({
                       <option value="tl">Top left</option>
                     </select>
                   </label>
-                  <label className="flex flex-col gap-0.5">
+                  <label className={`flex flex-col gap-0.5 ${pipLive ? '' : 'opacity-50'}`}>
                     <span className="text-[10px] uppercase tracking-wide text-slate-500">
                       PiP size
                     </span>
@@ -2116,6 +2977,8 @@ export default function WebPollDesignEditor({
                         })
                       }
                       className={selectCls}
+                      disabled={!pipLive}
+                      title={pipLive ? undefined : 'Only affects the PiP preview'}
                     >
                       <option value="s">S · 22%</option>
                       <option value="m">M · 28%</option>

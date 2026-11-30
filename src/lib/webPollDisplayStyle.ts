@@ -20,15 +20,46 @@ export type BarStyleId = 'fill' | 'track';
 
 /** Largest → smallest */
 export type BarThicknessId = 'xxl' | 'xl' | 'large' | 'medium' | 'regular' | 'skinny';
+/** Vertical space between bar / list rows on a surface. */
+export type BarGapId = 'tight' | 'snug' | 'normal' | 'roomy' | 'loose';
+export type SurfaceBarKey = 'stage' | 'split' | 'lower' | 'pip';
 export type VerticalScaleId = 'tall' | 'compact';
 export type SurfaceMotionId = 'off' | 'reveal' | 'grow';
 export type LowerOverflowId = 'squeeze' | 'rotate';
+/** Lower-third plate height in the 16∶9 frame (standard = current L3). */
+export type LowerHeightId = 'standard' | 'tall' | 'xl';
 export type PipPlacementId = 'br' | 'bl' | 'tr' | 'tl';
 export type PipScaleId = 's' | 'm' | 'l' | 'xl';
 export type StagePositionId = 'upper' | 'mid' | 'lower';
 export type StageLayoutId = 'full' | 'split';
 export type StageSplitSizeId = 'half' | 'third';
 export type StageSplitSideId = 'left' | 'right';
+export type TitleAlignId = 'left' | 'center' | 'right';
+/** Plate + bar corner treatment */
+export type CornerStyleId = 'rounded' | 'square';
+
+/** Full per-surface look — title, plate chrome, bar size, Y gap. */
+export type SurfaceLayout = {
+  thickness: BarThicknessId;
+  gap: BarGapId;
+  showTitle: boolean;
+  showVoteCount: boolean;
+  titleAlign: TitleAlignId;
+  showBackground: boolean;
+  showBorder: boolean;
+  backgroundColor: string;
+  backgroundOpacity: number;
+  borderColor: string;
+  borderOpacity: number;
+  borderWidthPx: number;
+  /** Rounded (default) vs sharp square corners on plate and bars */
+  cornerStyle: CornerStyleId;
+};
+/** @deprecated Use SurfaceLayout */
+export type SurfaceBarLayout = Pick<SurfaceLayout, 'thickness' | 'gap'>;
+export type SurfaceLayoutsByKey = Record<SurfaceBarKey, SurfaceLayout>;
+/** @deprecated Use SurfaceLayoutsByKey */
+export type SurfaceBarsByKey = SurfaceLayoutsByKey;
 
 export type ResultLook = {
   showPct: boolean;
@@ -40,6 +71,8 @@ export type ResultLook = {
 export type WebPollSurfacesStyle = {
   motion: SurfaceMotionId;
   lowerOverflow: LowerOverflowId;
+  /** Lower-third band height — standard keeps the classic L3; tall/xl fit more rows */
+  lowerHeight: LowerHeightId;
   pipPlacement: PipPlacementId;
   pipScale: PipScaleId;
   /** Where the results block sits in the 16∶9 stage frame (full layout) */
@@ -50,12 +83,24 @@ export type WebPollSurfacesStyle = {
   stageSplitSide: StageSplitSideId;
   /** Broadcast control: surfaces animate on when true, off when false */
   onAir: boolean;
-  /** Plate fill behind chart (Stage / Lower / PiP) */
+  /**
+   * Legacy globals — still used by Results preview. Prefer `layout[surface]` for
+   * Stage / Split / Lower / PiP. Kept in sync with Stage when that surface is edited.
+   */
   showBackground: boolean;
-  /** Plate outline */
   showBorder: boolean;
-  /** Question title on each surface */
   showTitle: boolean;
+  showVoteCount: boolean;
+  titleAlign: TitleAlignId;
+  backgroundColor: string;
+  backgroundOpacity: number;
+  borderColor: string;
+  borderOpacity: number;
+  borderWidthPx: number;
+  /** Per-surface title / chrome / bar size / Y gap */
+  layout: SurfaceLayoutsByKey;
+  /** @deprecated Prefer layout — still read on normalize for older saves */
+  bars?: SurfaceBarsByKey;
 };
 
 export type WebPollDisplayStyle = {
@@ -107,6 +152,104 @@ export const BAR_THICKNESS_OPTIONS: {
   { id: 'skinny', label: 'Skinny', hint: 'Label above a slim track' },
 ];
 
+export const BAR_GAP_OPTIONS: {
+  id: BarGapId;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'tight', label: 'Tight', hint: 'Minimal space between rows' },
+  { id: 'snug', label: 'Snug', hint: 'Slight gap between rows' },
+  { id: 'normal', label: 'Normal', hint: 'Default row spacing' },
+  { id: 'roomy', label: 'Roomy', hint: 'Extra space between rows' },
+  { id: 'loose', label: 'Loose', hint: 'Maximum space between rows' },
+];
+
+export const SURFACE_BAR_KEYS: SurfaceBarKey[] = ['stage', 'split', 'lower', 'pip'];
+
+export function defaultSurfaceLayout(
+  thickness: BarThicknessId = 'regular',
+  chrome?: Partial<SurfaceLayout>
+): SurfaceLayout {
+  return {
+    thickness,
+    gap: 'normal',
+    showTitle: true,
+    showVoteCount: true,
+    titleAlign: 'left',
+    showBackground: true,
+    showBorder: true,
+    backgroundColor: '#070b14',
+    backgroundOpacity: 82,
+    borderColor: '#ffffff',
+    borderOpacity: 14,
+    borderWidthPx: 1,
+    cornerStyle: 'rounded',
+    ...chrome,
+    thickness: chrome?.thickness ?? thickness,
+  };
+}
+
+export function defaultSurfaceLayouts(
+  thickness: BarThicknessId = 'regular',
+  chrome?: Partial<SurfaceLayout>
+): SurfaceLayoutsByKey {
+  const one = defaultSurfaceLayout(thickness, chrome);
+  return {
+    stage: { ...one },
+    split: { ...one },
+    lower: { ...one },
+    pip: { ...one },
+  };
+}
+
+/** @deprecated Prefer defaultSurfaceLayouts */
+export function defaultSurfaceBars(thickness: BarThicknessId = 'regular'): SurfaceBarsByKey {
+  return defaultSurfaceLayouts(thickness);
+}
+
+export const LOWER_HEIGHT_OPTIONS: {
+  id: LowerHeightId;
+  label: string;
+  hint: string;
+  /** Frame height % for the lower-third plate */
+  heightPct: number;
+}[] = [
+  { id: 'standard', label: 'Standard', hint: 'Classic lower-third height', heightPct: 30 },
+  { id: 'tall', label: 'Tall', hint: 'Extra room for more / thicker rows', heightPct: 40 },
+  { id: 'xl', label: 'XL', hint: 'Tallest L3 band for packed options', heightPct: 50 },
+];
+
+export const CORNER_STYLE_OPTIONS: {
+  id: CornerStyleId;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'rounded', label: 'Rounded', hint: 'Soft rounded corners on plate and bars' },
+  { id: 'square', label: 'Square', hint: 'Sharp square corners — no rounding' },
+];
+
+export function resolveCornerStyle(raw: unknown, fallback: CornerStyleId = 'rounded'): CornerStyleId {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase();
+  return s === 'square' || s === 'rounded' ? s : fallback;
+}
+
+/** Swap a Tailwind rounded-* class for square when needed. */
+export function cornerClass(style: CornerStyleId | undefined, roundedClass: string): string {
+  return style === 'square' ? 'rounded-none' : roundedClass;
+}
+
+/** Numeric radius for inline styles (0 when square). */
+export function cornerRadiusPx(style: CornerStyleId | undefined, roundedPx: number): number {
+  return style === 'square' ? 0 : roundedPx;
+}
+
+export function lowerBandHeightPct(height: LowerHeightId | undefined | null): number {
+  const hit = LOWER_HEIGHT_OPTIONS.find((o) => o.id === height);
+  return hit?.heightPct ?? 30;
+}
+
 export const STAGE_POSITION_OPTIONS: {
   id: StagePositionId;
   label: string;
@@ -137,6 +280,15 @@ export const STAGE_SPLIT_SIDE_OPTIONS: {
   label: string;
 }[] = [
   { id: 'left', label: 'Left' },
+  { id: 'right', label: 'Right' },
+];
+
+export const TITLE_ALIGN_OPTIONS: {
+  id: TitleAlignId;
+  label: string;
+}[] = [
+  { id: 'left', label: 'Left' },
+  { id: 'center', label: 'Center' },
   { id: 'right', label: 'Right' },
 ];
 
@@ -224,6 +376,7 @@ export const DEFAULT_DISPLAY_STYLE: WebPollDisplayStyle = {
   surfaces: {
     motion: 'grow',
     lowerOverflow: 'squeeze',
+    lowerHeight: 'standard',
     pipPlacement: 'br',
     pipScale: 'l',
     stagePosition: 'mid',
@@ -234,8 +387,114 @@ export const DEFAULT_DISPLAY_STYLE: WebPollDisplayStyle = {
     showBackground: true,
     showBorder: true,
     showTitle: true,
+    showVoteCount: true,
+    titleAlign: 'left',
+    backgroundColor: '#070b14',
+    backgroundOpacity: 82,
+    borderColor: '#ffffff',
+    borderOpacity: 14,
+    borderWidthPx: 1,
+    layout: defaultSurfaceLayouts('regular'),
   },
 };
+
+const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+export function normalizeHexColor(raw: unknown, fallback: string): string {
+  const s = String(raw || '')
+    .trim();
+  if (HEX_COLOR_RE.test(s)) {
+    if (s.length === 4) {
+      const [, r, g, b] = s;
+      return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+    }
+    return s.toLowerCase();
+  }
+  return fallback;
+}
+
+export function clampPct(raw: unknown, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+export function clampBorderWidthPx(raw: unknown, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(16, Math.round(n)));
+}
+
+/** Hex + 0–100 opacity → rgba() for plate chrome. */
+export function hexWithOpacity(hex: string, opacityPct: number): string {
+  const normalized = normalizeHexColor(hex, '#070b14').slice(1);
+  const full =
+    normalized.length === 3
+      ? normalized
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : normalized.slice(0, 6);
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return `rgba(7, 11, 20, ${(clampPct(opacityPct, 82) / 100).toFixed(3)})`;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const a = clampPct(opacityPct, 82) / 100;
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+}
+
+/** Plate fill / stroke fields (global surfaces or per-surface layout). */
+export type PlateChrome = {
+  showBackground?: boolean;
+  showBorder?: boolean;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderColor?: string;
+  borderOpacity?: number;
+  borderWidthPx?: number;
+};
+
+export function plateBackgroundCss(chrome: PlateChrome): string {
+  if (chrome.showBackground === false) return 'transparent';
+  return hexWithOpacity(
+    chrome.backgroundColor || DEFAULT_DISPLAY_STYLE.surfaces.backgroundColor,
+    chrome.backgroundOpacity ?? DEFAULT_DISPLAY_STYLE.surfaces.backgroundOpacity
+  );
+}
+
+export function plateBorderCss(chrome: PlateChrome): string {
+  // Kept for callers that still set `border:` — prefer plateOutsetBorderShadow.
+  const width = clampBorderWidthPx(
+    chrome.borderWidthPx,
+    DEFAULT_DISPLAY_STYLE.surfaces.borderWidthPx
+  );
+  if (chrome.showBorder === false || width <= 0) {
+    return '0 solid transparent';
+  }
+  const color = hexWithOpacity(
+    chrome.borderColor || DEFAULT_DISPLAY_STYLE.surfaces.borderColor,
+    chrome.borderOpacity ?? DEFAULT_DISPLAY_STYLE.surfaces.borderOpacity
+  );
+  return `${width}px solid ${color}`;
+}
+
+/**
+ * Outset plate stroke — sits outside the fill (not inset into content via border-box).
+ * Use as boxShadow; keep border transparent so layout size stays stable.
+ */
+export function plateOutsetBorderShadow(chrome: PlateChrome): string | undefined {
+  const width = clampBorderWidthPx(
+    chrome.borderWidthPx,
+    DEFAULT_DISPLAY_STYLE.surfaces.borderWidthPx
+  );
+  if (chrome.showBorder === false || width <= 0) return undefined;
+  const color = hexWithOpacity(
+    chrome.borderColor || DEFAULT_DISPLAY_STYLE.surfaces.borderColor,
+    chrome.borderOpacity ?? DEFAULT_DISPLAY_STYLE.surfaces.borderOpacity
+  );
+  return `0 0 0 ${width}px ${color}`;
+}
 
 export function getColorPreset(id: string): ColorPreset {
   return COLOR_PRESETS.find((p) => p.id === id) || COLOR_PRESETS[0];
@@ -269,22 +528,41 @@ export function stageBandHeightPct(thickness: BarThicknessId): number {
   }
 }
 
+/** @deprecated Prefer stageItemGapCqh — gap is independent of thickness now. */
 export function stageBandGapPct(thickness: BarThicknessId): number {
   switch (thickness) {
     case 'xxl':
-      return 1.6;
+      return 2.8;
     case 'xl':
-      return 2;
+      return 3.4;
     case 'large':
-      return 2.4;
+      return 4.2;
     case 'medium':
-      return 3;
+      return 5;
     case 'regular':
-      return 3.5;
+      return 6;
     case 'skinny':
-      return 4.5;
+      return 7.5;
     default:
-      return 3.5;
+      return 6;
+  }
+}
+
+/** Stage / Split vertical gap between items (container query height %). */
+export function stageItemGapCqh(gap: BarGapId): number {
+  switch (gap) {
+    case 'tight':
+      return 1.2;
+    case 'snug':
+      return 2.4;
+    case 'normal':
+      return 4;
+    case 'roomy':
+      return 6.5;
+    case 'loose':
+      return 9;
+    default:
+      return 4;
   }
 }
 
@@ -326,6 +604,246 @@ export function controlBarHeightPx(thickness: BarThicknessId): number {
     default:
       return 26;
   }
+}
+
+/** Fixed row height for Lower / PiP horizontal fill bars (clear XXL→Skinny steps). */
+export function lowerBarHeightPx(thickness: BarThicknessId): number {
+  switch (thickness) {
+    case 'xxl':
+      return 38;
+    case 'xl':
+      return 30;
+    case 'large':
+      return 24;
+    case 'medium':
+      return 18;
+    case 'regular':
+      return 12;
+    case 'skinny':
+      return 4;
+    default:
+      return 12;
+  }
+}
+
+/** @deprecated Prefer denseItemGapPx — gap is independent of thickness now. */
+export function lowerBarGapPx(thickness: BarThicknessId): number {
+  switch (thickness) {
+    case 'xxl':
+      return 4;
+    case 'xl':
+      return 5;
+    case 'large':
+      return 5;
+    case 'medium':
+      return 6;
+    case 'regular':
+      return 6;
+    case 'skinny':
+      return 7;
+    default:
+      return 6;
+  }
+}
+
+/** Lower / PiP vertical gap between items (px). */
+export function denseItemGapPx(gap: BarGapId): number {
+  switch (gap) {
+    case 'tight':
+      return 2;
+    case 'snug':
+      return 4;
+    case 'normal':
+      return 6;
+    case 'roomy':
+      return 10;
+    case 'loose':
+      return 14;
+    default:
+      return 6;
+  }
+}
+
+const BAR_GAP_SET = new Set<string>(BAR_GAP_OPTIONS.map((o) => o.id));
+
+export function resolveBarGap(raw: unknown, fallback: BarGapId = 'normal'): BarGapId {
+  const g = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (BAR_GAP_SET.has(g)) return g as BarGapId;
+  return fallback;
+}
+
+function chromeFromGlobals(surf: {
+  showTitle?: boolean;
+  showVoteCount?: boolean;
+  titleAlign?: TitleAlignId;
+  showBackground?: boolean;
+  showBorder?: boolean;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderColor?: string;
+  borderOpacity?: number;
+  borderWidthPx?: number;
+}): Partial<SurfaceLayout> {
+  return {
+    showTitle: surf.showTitle !== false,
+    showVoteCount: surf.showVoteCount !== false,
+    titleAlign:
+      surf.titleAlign === 'center' || surf.titleAlign === 'right' || surf.titleAlign === 'left'
+        ? surf.titleAlign
+        : 'left',
+    showBackground: surf.showBackground !== false,
+    showBorder: surf.showBorder !== false,
+    backgroundColor: normalizeHexColor(
+      surf.backgroundColor,
+      DEFAULT_DISPLAY_STYLE.surfaces.backgroundColor
+    ),
+    backgroundOpacity: clampPct(
+      surf.backgroundOpacity,
+      DEFAULT_DISPLAY_STYLE.surfaces.backgroundOpacity
+    ),
+    borderColor: normalizeHexColor(
+      surf.borderColor,
+      DEFAULT_DISPLAY_STYLE.surfaces.borderColor
+    ),
+    borderOpacity: clampPct(
+      surf.borderOpacity,
+      DEFAULT_DISPLAY_STYLE.surfaces.borderOpacity
+    ),
+    borderWidthPx: clampBorderWidthPx(
+      surf.borderWidthPx,
+      DEFAULT_DISPLAY_STYLE.surfaces.borderWidthPx
+    ),
+  };
+}
+
+export function surfaceLayout(
+  surfaces: WebPollSurfacesStyle,
+  key: SurfaceBarKey,
+  fallbackThickness: BarThicknessId = 'regular'
+): SurfaceLayout {
+  const fromLayout = surfaces.layout?.[key];
+  if (fromLayout) {
+    return {
+      ...defaultSurfaceLayout(fallbackThickness, chromeFromGlobals(surfaces)),
+      ...fromLayout,
+      thickness: resolveBarThickness(fromLayout.thickness) || fallbackThickness,
+      gap: resolveBarGap(fromLayout.gap),
+      titleAlign:
+        fromLayout.titleAlign === 'center' ||
+        fromLayout.titleAlign === 'right' ||
+        fromLayout.titleAlign === 'left'
+          ? fromLayout.titleAlign
+          : 'left',
+      cornerStyle: resolveCornerStyle(fromLayout.cornerStyle, 'rounded'),
+    };
+  }
+  const fromBars = surfaces.bars?.[key];
+  if (fromBars) {
+    return defaultSurfaceLayout(fallbackThickness, {
+      ...chromeFromGlobals(surfaces),
+      thickness: resolveBarThickness(fromBars.thickness) || fallbackThickness,
+      gap: resolveBarGap(fromBars.gap),
+    });
+  }
+  return defaultSurfaceLayout(fallbackThickness, chromeFromGlobals(surfaces));
+}
+
+/** @deprecated Prefer surfaceLayout */
+export function surfaceBarLayout(
+  surfaces: WebPollSurfacesStyle,
+  key: SurfaceBarKey,
+  fallbackThickness: BarThicknessId = 'regular'
+): SurfaceBarLayout {
+  const full = surfaceLayout(surfaces, key, fallbackThickness);
+  return { thickness: full.thickness, gap: full.gap };
+}
+
+function parseSurfaceLayoutEntry(
+  entry: Record<string, unknown> | null | undefined,
+  fallback: SurfaceLayout
+): SurfaceLayout {
+  if (!entry) return { ...fallback };
+  const rawT = entry.thickness ?? entry.barThickness;
+  const titleAlignRaw = String(entry.titleAlign ?? entry.title_align ?? fallback.titleAlign)
+    .trim()
+    .toLowerCase();
+  const titleAlign: TitleAlignId =
+    titleAlignRaw === 'center' || titleAlignRaw === 'right' || titleAlignRaw === 'left'
+      ? titleAlignRaw
+      : fallback.titleAlign;
+  return {
+    thickness:
+      rawT != null && String(rawT).trim() !== ''
+        ? resolveBarThickness(rawT)
+        : fallback.thickness,
+    gap: resolveBarGap(entry.gap ?? entry.barGap, fallback.gap),
+    showTitle: entry.showTitle !== false && entry.show_title !== false,
+    showVoteCount: entry.showVoteCount !== false && entry.show_vote_count !== false,
+    titleAlign,
+    showBackground: entry.showBackground !== false && entry.show_background !== false,
+    showBorder: entry.showBorder !== false && entry.show_border !== false,
+    backgroundColor: normalizeHexColor(
+      entry.backgroundColor ?? entry.background_color,
+      fallback.backgroundColor
+    ),
+    backgroundOpacity: clampPct(
+      entry.backgroundOpacity ?? entry.background_opacity,
+      fallback.backgroundOpacity
+    ),
+    borderColor: normalizeHexColor(
+      entry.borderColor ?? entry.border_color,
+      fallback.borderColor
+    ),
+    borderOpacity: clampPct(
+      entry.borderOpacity ?? entry.border_opacity,
+      fallback.borderOpacity
+    ),
+    borderWidthPx: clampBorderWidthPx(
+      entry.borderWidthPx ?? entry.border_width_px,
+      fallback.borderWidthPx
+    ),
+    cornerStyle: resolveCornerStyle(
+      entry.cornerStyle ?? entry.corner_style,
+      fallback.cornerStyle || 'rounded'
+    ),
+  };
+}
+
+function normalizeSurfaceLayouts(
+  surfSrc: Record<string, unknown>,
+  fallbackThickness: BarThicknessId,
+  globalChrome: Partial<SurfaceLayout>
+): SurfaceLayoutsByKey {
+  const fallback = defaultSurfaceLayout(fallbackThickness, globalChrome);
+  const layoutRaw =
+    surfSrc.layout && typeof surfSrc.layout === 'object' && !Array.isArray(surfSrc.layout)
+      ? (surfSrc.layout as Record<string, unknown>)
+      : null;
+  const barsRaw =
+    surfSrc.bars && typeof surfSrc.bars === 'object' && !Array.isArray(surfSrc.bars)
+      ? (surfSrc.bars as Record<string, unknown>)
+      : null;
+
+  const out = defaultSurfaceLayouts(fallbackThickness, globalChrome);
+  for (const key of SURFACE_BAR_KEYS) {
+    const fromLayout = layoutRaw?.[key];
+    const fromBars = barsRaw?.[key];
+    if (fromLayout && typeof fromLayout === 'object' && !Array.isArray(fromLayout)) {
+      out[key] = parseSurfaceLayoutEntry(fromLayout as Record<string, unknown>, fallback);
+    } else if (fromBars && typeof fromBars === 'object' && !Array.isArray(fromBars)) {
+      // Older bars-only saves: keep thickness/gap, inherit global chrome.
+      const b = fromBars as Record<string, unknown>;
+      out[key] = parseSurfaceLayoutEntry(
+        { ...b, ...globalChrome, thickness: b.thickness ?? b.barThickness },
+        fallback
+      );
+    } else {
+      out[key] = { ...fallback };
+    }
+  }
+  return out;
 }
 
 const BAR_THICKNESS_SET = new Set<string>(BAR_THICKNESS_OPTIONS.map((o) => o.id));
@@ -406,6 +924,14 @@ export function normalizeWebPollDisplayStyle(
   ).toLowerCase();
   const lowerOverflow: LowerOverflowId = overflowRaw === 'rotate' ? 'rotate' : 'squeeze';
 
+  const lowerHeightRaw = String(
+    surfSrc.lowerHeight || surfSrc.lower_height || DEFAULT_DISPLAY_STYLE.surfaces.lowerHeight
+  ).toLowerCase();
+  const lowerHeight: LowerHeightId =
+    lowerHeightRaw === 'tall' || lowerHeightRaw === 'xl' || lowerHeightRaw === 'standard'
+      ? lowerHeightRaw
+      : DEFAULT_DISPLAY_STYLE.surfaces.lowerHeight;
+
   const pipRaw = String(
     surfSrc.pipPlacement || surfSrc.pip_placement || DEFAULT_DISPLAY_STYLE.surfaces.pipPlacement
   ).toLowerCase();
@@ -464,6 +990,52 @@ export function normalizeWebPollDisplayStyle(
     surfSrc.showBorder !== false && surfSrc.show_border !== false;
   const showTitle =
     surfSrc.showTitle !== false && surfSrc.show_title !== false;
+  const showVoteCount =
+    surfSrc.showVoteCount !== false && surfSrc.show_vote_count !== false;
+
+  const titleAlignRaw = String(
+    surfSrc.titleAlign || surfSrc.title_align || DEFAULT_DISPLAY_STYLE.surfaces.titleAlign
+  ).toLowerCase();
+  const titleAlign: TitleAlignId =
+    titleAlignRaw === 'center' || titleAlignRaw === 'right' || titleAlignRaw === 'left'
+      ? titleAlignRaw
+      : DEFAULT_DISPLAY_STYLE.surfaces.titleAlign;
+
+  const backgroundColor = normalizeHexColor(
+    surfSrc.backgroundColor ?? surfSrc.background_color,
+    DEFAULT_DISPLAY_STYLE.surfaces.backgroundColor
+  );
+  const backgroundOpacity = clampPct(
+    surfSrc.backgroundOpacity ?? surfSrc.background_opacity,
+    DEFAULT_DISPLAY_STYLE.surfaces.backgroundOpacity
+  );
+  const borderColor = normalizeHexColor(
+    surfSrc.borderColor ?? surfSrc.border_color,
+    DEFAULT_DISPLAY_STYLE.surfaces.borderColor
+  );
+  const borderOpacity = clampPct(
+    surfSrc.borderOpacity ?? surfSrc.border_opacity,
+    DEFAULT_DISPLAY_STYLE.surfaces.borderOpacity
+  );
+  const borderWidthPx = clampBorderWidthPx(
+    surfSrc.borderWidthPx ?? surfSrc.border_width_px,
+    DEFAULT_DISPLAY_STYLE.surfaces.borderWidthPx
+  );
+  const globalChrome: Partial<SurfaceLayout> = {
+    showTitle,
+    showVoteCount,
+    titleAlign,
+    showBackground,
+    showBorder,
+    backgroundColor,
+    backgroundOpacity,
+    borderColor,
+    borderOpacity,
+    borderWidthPx,
+  };
+  const layout = normalizeSurfaceLayouts(surfSrc, barThickness, globalChrome);
+  // Mirror Stage → legacy globals so Results / older readers stay consistent.
+  const stageLayoutChrome = layout.stage;
 
   return {
     resultStyle,
@@ -480,6 +1052,7 @@ export function normalizeWebPollDisplayStyle(
     surfaces: {
       motion,
       lowerOverflow,
+      lowerHeight,
       pipPlacement,
       pipScale,
       stagePosition,
@@ -487,9 +1060,17 @@ export function normalizeWebPollDisplayStyle(
       stageSplitSize,
       stageSplitSide,
       onAir,
-      showBackground,
-      showBorder,
-      showTitle,
+      showBackground: stageLayoutChrome.showBackground,
+      showBorder: stageLayoutChrome.showBorder,
+      showTitle: stageLayoutChrome.showTitle,
+      showVoteCount: stageLayoutChrome.showVoteCount,
+      titleAlign: stageLayoutChrome.titleAlign,
+      backgroundColor: stageLayoutChrome.backgroundColor,
+      backgroundOpacity: stageLayoutChrome.backgroundOpacity,
+      borderColor: stageLayoutChrome.borderColor,
+      borderOpacity: stageLayoutChrome.borderOpacity,
+      borderWidthPx: stageLayoutChrome.borderWidthPx,
+      layout,
     },
   };
 }
