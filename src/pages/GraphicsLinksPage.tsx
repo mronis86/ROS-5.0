@@ -152,6 +152,25 @@ const DOWNLOAD_TOOLS = [
     metaClass: 'text-emerald-400/70',
     btn: 'bg-emerald-700 hover:bg-emerald-600',
   },
+  {
+    id: 'companion-network-fix',
+    title: 'Companion Network Fix (TLS / firewall)',
+    blurb: 'Show-PC toolkit when Companion cannot fetch Railway (Umbrella / SSL inspection)',
+    meta: 'Tiny · Windows bats + PowerShell',
+    href: '/companion-network-fix.zip',
+    filename: 'companion-network-fix.zip',
+    details: [
+      'Unzip → run 1-start-companion-tls-fix.bat (close Companion first)',
+      'Or enable “Allow insecure TLS” in the ROS Companion module',
+      'Diagnose with 3-diagnose-railway-from-this-pc.bat',
+    ],
+    row: 'bg-rose-950/70 border-rose-700',
+    bar: 'bg-rose-500',
+    titleClass: 'text-rose-100',
+    blurbClass: 'text-rose-300/80',
+    metaClass: 'text-rose-400/70',
+    btn: 'bg-rose-700 hover:bg-rose-600',
+  },
 ] as const;
 
 const GraphicsLinksPage: React.FC = () => {

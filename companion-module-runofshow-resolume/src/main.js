@@ -3,6 +3,7 @@ const UpgradeScripts = require('./upgrades')
 const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
+const { rosApiFetch } = require('./tlsFetch')
 const {
 	positionAddress,
 	connectAddress,
@@ -264,6 +265,20 @@ class RunOfShowResolumeInstance extends InstanceBase {
 	async fetch(url, options = {}) {
 		const baseUrl = this.getApiUrl()
 		const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`
+		const token = (this.config?.apiToken || '').trim()
+		const auth = token ? { Authorization: `Bearer ${token}` } : {}
+		const insecure = this.config?.tlsInsecure === true || this.config?.tlsInsecure === 'true'
+		if (insecure) {
+			return rosApiFetch(
+				fullUrl,
+				{
+					method: options.method || 'GET',
+					headers: { 'Content-Type': 'application/json', ...auth, ...options.headers },
+					body: options.body,
+				},
+				{ insecureTls: true, hasToken: !!token }
+			)
+		}
 		const timeoutMs = this.getFetchTimeoutMs()
 		const controller = new AbortController()
 		const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -271,7 +286,7 @@ class RunOfShowResolumeInstance extends InstanceBase {
 			const res = await fetch(fullUrl, {
 				...options,
 				signal: controller.signal,
-				headers: { 'Content-Type': 'application/json', ...options.headers },
+				headers: { 'Content-Type': 'application/json', ...auth, ...options.headers },
 			})
 			if (!res.ok) throw new Error(`HTTP ${res.status}`)
 			const text = await res.text()
@@ -1010,6 +1025,23 @@ class RunOfShowResolumeInstance extends InstanceBase {
 				width: 12,
 				default: 'https://ros-50-production.up.railway.app',
 				tooltip: 'Run of Show Railway API URL (must include new resolume-* routes)',
+			},
+			{
+				type: 'textinput',
+				id: 'apiToken',
+				label: 'API Token',
+				width: 12,
+				default: '',
+				tooltip: 'Same Integration token as the main Run of Show Companion module.',
+			},
+			{
+				type: 'checkbox',
+				id: 'tlsInsecure',
+				label: 'Allow insecure TLS (Umbrella / firewall)',
+				width: 12,
+				default: false,
+				tooltip:
+					'Turn ON when Companion cannot reach Railway (fetch failed / certificate). Same as companion-network-fix.zip bats.',
 			},
 			{
 				type: 'number',

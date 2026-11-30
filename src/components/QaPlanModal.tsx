@@ -20,9 +20,21 @@ type Props = {
   onConfirm: (result: QaPlanModalResult) => void;
 };
 
+type Intent = 'timer' | 'marker';
+/** 1 = choose intent · 2 = reminder type · 3 = timing details */
+type Step = 1 | 2 | 3;
+
 function partsFromSeconds(total: number): { minutes: number; seconds: number } {
   const s = Math.max(0, Math.floor(total));
   return { minutes: Math.floor(s / 60), seconds: s % 60 };
+}
+
+function intentFromMode(mode: QaDisplayMode | undefined): Intent {
+  return mode === 'marker' ? 'marker' : 'timer';
+}
+
+function timerModeFromDraft(mode: QaDisplayMode | undefined): 'sub' | 'flash' {
+  return mode === 'flash' ? 'flash' : 'sub';
 }
 
 const QaPlanModal: React.FC<Props> = ({
@@ -33,8 +45,10 @@ const QaPlanModal: React.FC<Props> = ({
   onClose,
   onConfirm,
 }) => {
+  const [step, setStep] = useState<Step>(1);
+  const [intent, setIntent] = useState<Intent>('timer');
   const [label, setLabel] = useState('Q&A');
-  const [displayMode, setDisplayMode] = useState<QaDisplayMode>('sub');
+  const [timerMode, setTimerMode] = useState<'sub' | 'flash'>('sub');
   const [durationMin, setDurationMin] = useState(10);
   const [durationSec, setDurationSec] = useState(0);
   const [startMode, setStartMode] = useState<QaStartMode>('end');
@@ -57,13 +71,16 @@ const QaPlanModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen) return;
     const draft = defaultQaPlanDraft(parentDurationSeconds);
+    const initialMode = (initialDraft?.displayMode || draft.displayMode) as QaDisplayMode;
     const durationSeconds = Math.max(
       1,
       Math.floor(Number(initialDraft?.durationSeconds) || draft.durationSeconds)
     );
     const dur = partsFromSeconds(durationSeconds);
+    setStep(1);
+    setIntent(intentFromMode(initialMode));
     setLabel(String(initialDraft?.label || draft.label || 'Q&A'));
-    setDisplayMode(initialDraft?.displayMode === 'flash' ? 'flash' : 'sub');
+    setTimerMode(timerModeFromDraft(initialMode));
     setDurationMin(dur.minutes);
     setDurationSec(dur.seconds);
     const mode: QaStartMode = initialDraft?.startMode === 'remaining' ? 'remaining' : 'end';
@@ -85,8 +102,11 @@ const QaPlanModal: React.FC<Props> = ({
 
   const durationSeconds = durationMin * 60 + durationSec;
   const startAtRemainingSeconds = remainMin * 60 + remainSec;
+  const displayMode: QaDisplayMode = intent === 'marker' ? 'marker' : timerMode;
 
   const preview = useMemo(() => {
+    const parentLabel =
+      parentDurationSeconds > 0 ? formatClockFromSeconds(parentDurationSeconds) : 'unknown length';
     const draft = {
       label,
       durationSeconds,
@@ -97,24 +117,22 @@ const QaPlanModal: React.FC<Props> = ({
     };
     const duration = clampQaDurationSeconds(durationSeconds, parentDurationSeconds || durationSeconds);
     const at = resolveQaStartAtRemaining(draft, parentDurationSeconds || duration);
-    const parentLabel =
-      parentDurationSeconds > 0 ? formatClockFromSeconds(parentDurationSeconds) : 'unknown length';
     const intoCue =
       parentDurationSeconds > 0 ? Math.max(0, parentDurationSeconds - at) : null;
     const flashSummary =
       startMode === 'end'
-        ? `Flash “${label.trim() || 'Q&A'}” on Clock / DSM while the last ${formatClockFromSeconds(duration)} of this ${parentLabel} cue runs.`
-        : `When ${formatClockFromSeconds(at)} remain on the cue, flash “${label.trim() || 'Q&A'}” on Clock / DSM (no sub-timer).`;
+        ? `Flash “${label.trim() || 'Q&A'}” on Clock / DSM for the last ${formatClockFromSeconds(duration)} of this cue.`
+        : `When ${formatClockFromSeconds(at)} remain, flash “${label.trim() || 'Q&A'}” on Clock / DSM.`;
     const subSummary =
       startMode === 'end'
-        ? `Q&A runs the last ${formatClockFromSeconds(duration)} of this ${parentLabel} cue.`
-        : `When ${formatClockFromSeconds(at)} remain on the cue, start a ${formatClockFromSeconds(duration)} Q&A timer.`;
+        ? `Q&A timer runs the last ${formatClockFromSeconds(duration)} of this cue.`
+        : `When ${formatClockFromSeconds(at)} remain, start a ${formatClockFromSeconds(duration)} Q&A timer.`;
     return {
       duration,
       at,
       parentLabel,
       intoCue,
-      summary: displayMode === 'flash' ? flashSummary : subSummary,
+      summary: timerMode === 'flash' ? flashSummary : subSummary,
     };
   }, [
     label,
@@ -123,12 +141,24 @@ const QaPlanModal: React.FC<Props> = ({
     startAtRemainingSeconds,
     autoStart,
     displayMode,
+    timerMode,
     parentDurationSeconds,
   ]);
 
   if (!isOpen) return null;
 
-  const submit = () => {
+  const confirmMarker = () => {
+    onConfirm({
+      label: label.trim() || 'Q&A',
+      durationSeconds: 1,
+      startMode: 'end',
+      startAtRemainingSeconds: 1,
+      autoStart: false,
+      displayMode: 'marker',
+    });
+  };
+
+  const confirmTimer = () => {
     const duration = clampQaDurationSeconds(durationSeconds, parentDurationSeconds || durationSeconds);
     if (duration < 1) {
       setError('Q&A duration must be at least 1 second.');
@@ -162,6 +192,28 @@ const QaPlanModal: React.FC<Props> = ({
     });
   };
 
+  const goBack = () => {
+    setError(null);
+    if (step === 3) setStep(2);
+    else if (step === 2) setStep(1);
+  };
+
+  const title =
+    step === 1
+      ? `Q&A for “${parentSegmentName || 'this cue'}”`
+      : step === 2
+        ? 'How should we remind the moderator?'
+        : timerMode === 'flash'
+          ? 'Flash timing'
+          : 'Timer timing';
+
+  const stepHint =
+    step === 1
+      ? 'Step 1 of 3'
+      : step === 2
+        ? 'Step 2 of 3'
+        : 'Step 3 of 3';
+
   return (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
@@ -170,190 +222,249 @@ const QaPlanModal: React.FC<Props> = ({
       aria-labelledby="qa-plan-title"
     >
       <button type="button" className="absolute inset-0 bg-black/70" aria-label="Close" onClick={onClose} />
-      <div className="relative flex w-full max-w-lg max-h-[min(85vh,640px)] flex-col overflow-hidden rounded-2xl border border-amber-700/40 bg-slate-900 shadow-2xl">
-        <div className="shrink-0 border-b border-slate-700 px-5 py-3 sm:px-6">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-300">Q&A plan</p>
-          <h2 id="qa-plan-title" className="mt-1 text-lg font-semibold text-white sm:text-xl">
-            Plan Q&A for “{parentSegmentName || 'this cue'}”
-          </h2>
-          <p className="mt-1 text-sm text-slate-400">
-            Parent length: {preview.parentLabel}. Choose a sub timer under this cue, or a flash reminder on displays.
-          </p>
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
-          <fieldset>
-            <legend className="text-xs font-semibold uppercase tracking-wide text-slate-400">Mode</legend>
-            <div className="mt-2 space-y-2">
-              <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/50 px-3 py-3">
-                <input
-                  type="radio"
-                  name="qaDisplayMode"
-                  checked={displayMode === 'sub'}
-                  onChange={() => setDisplayMode('sub')}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="block text-sm font-semibold text-white">Sub timer</span>
-                  <span className="mt-0.5 block text-xs text-slate-400">
-                    Adds an indented Q&A timer row and “Q&A Timer” badge on displays.
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/50 px-3 py-3">
-                <input
-                  type="radio"
-                  name="qaDisplayMode"
-                  checked={displayMode === 'flash'}
-                  onChange={() => setDisplayMode('flash')}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="block text-sm font-semibold text-white">Flash reminder</span>
-                  <span className="mt-0.5 block text-xs text-slate-400">
-                    No sub-timer row — flashes Q&A on Clock / DSM while the parent cue runs past the threshold.
-                  </span>
-                </span>
-              </label>
-            </div>
-          </fieldset>
-
-          <label className="block">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Label</span>
-            <input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              className="mt-1.5 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
-              placeholder="Q&A"
-            />
-          </label>
-
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              {displayMode === 'flash' ? 'Q&A window length' : 'Q&A length'}
-            </p>
-            <div className="mt-1.5 flex items-center gap-2">
-              <input
-                type="number"
-                min={0}
-                value={durationMin}
-                onChange={(e) => setDurationMin(Math.max(0, Number(e.target.value) || 0))}
-                className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
-              />
-              <span className="text-sm text-slate-400">min</span>
-              <input
-                type="number"
-                min={0}
-                max={59}
-                value={durationSec}
-                onChange={(e) => setDurationSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))}
-                className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
-              />
-              <span className="text-sm text-slate-400">sec</span>
-            </div>
-          </div>
-
-          <fieldset>
-            <legend className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              {displayMode === 'flash' ? 'When should flashing start?' : 'When should Q&A start?'}
-            </legend>
-            <div className="mt-2 space-y-2">
-              <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/50 px-3 py-3">
-                <input
-                  type="radio"
-                  name="qaStartMode"
-                  checked={startMode === 'end'}
-                  onChange={() => setStartMode('end')}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="block text-sm font-semibold text-white">Last part of the cue</span>
-                  <span className="mt-0.5 block text-xs text-slate-400">
-                    Example: 40:00 cue + 10:00 Q&A → starts when 10:00 remain.
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/50 px-3 py-3">
-                <input
-                  type="radio"
-                  name="qaStartMode"
-                  checked={startMode === 'remaining'}
-                  onChange={() => setStartMode('remaining')}
-                  className="mt-1"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-white">When remaining reaches</span>
-                  <span className="mt-0.5 block text-xs text-slate-400">
-                    Example: start when 20:00 remain on the parent.
-                  </span>
-                  {startMode === 'remaining' ? (
-                    <div className="mt-2 flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        value={remainMin}
-                        onChange={(e) => setRemainMin(Math.max(0, Number(e.target.value) || 0))}
-                        className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
-                      />
-                      <span className="text-sm text-slate-400">min</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={59}
-                        value={remainSec}
-                        onChange={(e) =>
-                          setRemainSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))
-                        }
-                        className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
-                      />
-                      <span className="text-sm text-slate-400">sec remaining</span>
-                    </div>
-                  ) : null}
-                </span>
-              </label>
-            </div>
-          </fieldset>
-
-          <label className="flex items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-950/40 px-3 py-3">
-            <input
-              type="checkbox"
-              checked={autoStart}
-              onChange={(e) => setAutoStart(e.target.checked)}
-            />
-            <span className="text-sm text-slate-200">
-              {displayMode === 'flash'
-                ? 'Auto-flash when the parent cue hits that remaining time'
-                : 'Auto-start this Q&A timer when the parent cue hits that remaining time'}
-            </span>
-          </label>
-
-          <div className="rounded-xl border border-amber-700/40 bg-amber-950/25 px-3.5 py-3 text-sm text-amber-50/90 leading-relaxed">
-            {preview.summary}
-            {preview.intoCue != null ? (
-              <span className="mt-1 block text-xs text-amber-200/70">
-                Starts about {formatClockFromSeconds(preview.intoCue)} into the parent cue.
-              </span>
+      <div className="relative flex w-full max-w-md max-h-[min(85vh,560px)] flex-col overflow-hidden rounded-2xl border border-amber-700/40 bg-slate-900 shadow-2xl">
+        <div className="shrink-0 border-b border-slate-700 px-5 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-300">Q&A</p>
+            {intent === 'timer' || step > 1 ? (
+              <p className="text-[11px] font-medium text-slate-500">{stepHint}</p>
             ) : null}
           </div>
-
-          {error ? <p className="text-sm text-red-300">{error}</p> : null}
+          <h2 id="qa-plan-title" className="mt-1 text-lg font-semibold text-white">
+            {title}
+          </h2>
+          {step === 1 ? (
+            <p className="mt-1 text-sm text-slate-400">
+              Parent length: {preview.parentLabel}.
+            </p>
+          ) : null}
         </div>
 
-        <div className="flex shrink-0 justify-end gap-2 border-t border-slate-700 px-5 py-3 sm:px-6">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-600"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={submit}
-            className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-500"
-          >
-            {displayMode === 'flash' ? 'Save flash reminder' : 'Create Q&A timer'}
-          </button>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          {step === 1 ? (
+            <>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Would you like to set a Q&A timer to remind the moderator, or skip and still mark this cue as Q&A?
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setIntent('timer');
+                  setError(null);
+                  setStep(2);
+                }}
+                className="w-full rounded-xl border border-amber-600/50 bg-amber-950/35 px-4 py-3.5 text-left hover:border-amber-500 hover:bg-amber-950/55 transition-colors"
+              >
+                <span className="block text-sm font-semibold text-white">Set a Q&A timer</span>
+                <span className="mt-0.5 block text-xs text-slate-400">
+                  Reminds the moderator when Q&A should start.
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIntent('marker');
+                  confirmMarker();
+                }}
+                className="w-full rounded-xl border border-slate-600 bg-slate-950/60 px-4 py-3.5 text-left hover:border-slate-500 hover:bg-slate-950 transition-colors"
+              >
+                <span className="block text-sm font-semibold text-white">
+                  Skip timer — still mark as Q&A
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-400">
+                  Checks the Q&A box only. No timer row, no flash.
+                </span>
+              </button>
+            </>
+          ) : null}
+
+          {step === 2 ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setTimerMode('sub');
+                  setError(null);
+                  setStep(3);
+                }}
+                className="w-full rounded-xl border border-amber-600/50 bg-amber-950/35 px-4 py-3.5 text-left hover:border-amber-500 hover:bg-amber-950/55 transition-colors"
+              >
+                <span className="block text-sm font-semibold text-white">Sub timer</span>
+                <span className="mt-0.5 block text-xs text-slate-400">
+                  Adds an indented Q&A timer row under this cue.
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTimerMode('flash');
+                  setError(null);
+                  setStep(3);
+                }}
+                className="w-full rounded-xl border border-slate-600 bg-slate-950/60 px-4 py-3.5 text-left hover:border-slate-500 hover:bg-slate-950 transition-colors"
+              >
+                <span className="block text-sm font-semibold text-white">Flash on displays</span>
+                <span className="mt-0.5 block text-xs text-slate-400">
+                  No sub-timer — flashes Q&A on Clock / DSM at the threshold.
+                </span>
+              </button>
+            </>
+          ) : null}
+
+          {step === 3 ? (
+            <>
+              <label className="block">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Label</span>
+                <input
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                  placeholder="Q&A"
+                />
+              </label>
+
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  {timerMode === 'flash' ? 'Q&A window length' : 'Q&A length'}
+                </p>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    value={durationMin}
+                    onChange={(e) => setDurationMin(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                  />
+                  <span className="text-sm text-slate-400">min</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={durationSec}
+                    onChange={(e) => setDurationSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))}
+                    className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                  />
+                  <span className="text-sm text-slate-400">sec</span>
+                </div>
+              </div>
+
+              <fieldset>
+                <legend className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  {timerMode === 'flash' ? 'When should flashing start?' : 'When should Q&A start?'}
+                </legend>
+                <div className="mt-2 space-y-2">
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/50 px-3 py-3">
+                    <input
+                      type="radio"
+                      name="qaStartMode"
+                      checked={startMode === 'end'}
+                      onChange={() => setStartMode('end')}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-white">Last part of the cue</span>
+                      <span className="mt-0.5 block text-xs text-slate-400">
+                        Example: 40:00 cue + 10:00 Q&A → starts when 10:00 remain.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/50 px-3 py-3">
+                    <input
+                      type="radio"
+                      name="qaStartMode"
+                      checked={startMode === 'remaining'}
+                      onChange={() => setStartMode('remaining')}
+                      className="mt-1"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-white">When remaining reaches</span>
+                      {startMode === 'remaining' ? (
+                        <div className="mt-2 flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={remainMin}
+                            onChange={(e) => setRemainMin(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                          />
+                          <span className="text-sm text-slate-400">min</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={59}
+                            value={remainSec}
+                            onChange={(e) =>
+                              setRemainSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))
+                            }
+                            className="w-20 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                          />
+                          <span className="text-sm text-slate-400">sec left</span>
+                        </div>
+                      ) : (
+                        <span className="mt-0.5 block text-xs text-slate-400">
+                          Start when a specific amount of time remains.
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <label className="flex items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-950/40 px-3 py-3">
+                <input
+                  type="checkbox"
+                  checked={autoStart}
+                  onChange={(e) => setAutoStart(e.target.checked)}
+                />
+                <span className="text-sm text-slate-200">
+                  {timerMode === 'flash' ? 'Auto-flash at that time' : 'Auto-start the timer at that time'}
+                </span>
+              </label>
+
+              <div className="rounded-xl border border-amber-700/40 bg-amber-950/25 px-3.5 py-3 text-sm text-amber-50/90 leading-relaxed">
+                {preview.summary}
+                {preview.intoCue != null ? (
+                  <span className="mt-1 block text-xs text-amber-200/70">
+                    About {formatClockFromSeconds(preview.intoCue)} into the parent cue.
+                  </span>
+                ) : null}
+              </div>
+
+              {error ? <p className="text-sm text-red-300">{error}</p> : null}
+            </>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-700 px-5 py-3">
+          <div className="flex gap-2">
+            {step > 1 ? (
+              <button
+                type="button"
+                onClick={goBack}
+                className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                Back
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-600"
+            >
+              Cancel
+            </button>
+          </div>
+          {step === 3 ? (
+            <button
+              type="button"
+              onClick={confirmTimer}
+              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-500"
+            >
+              {timerMode === 'flash' ? 'Save flash reminder' : 'Create Q&A timer'}
+            </button>
+          ) : (
+            <span className="text-xs text-slate-500">Choose an option above</span>
+          )}
         </div>
       </div>
     </div>

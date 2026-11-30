@@ -126,6 +126,41 @@ export function sessionStartTimeOf(row?: BreakRow | null): string {
   return normalizeBreakStartTime(row?.sessionStartTime || row?.breakStartTime);
 }
 
+/**
+ * HH:MM clock that anchors cues after a Show Break.
+ * Prefers the first session cue's pin; if a cue was inserted above the old first
+ * cue, falls back to any orphaned pin later in the same session (or locked times).
+ */
+export function sessionAnchorAfterBreak(
+  schedule: BreakRow[],
+  breakIndex: number,
+  day: number,
+  countsToward: (row: BreakRow, index: number) => boolean,
+  lockedStartTimes?: Record<number | string, string | undefined> | null
+): { firstIdx: number; time: string; orphanIdx: number } | null {
+  const firstIdx = firstSessionCueIndexAfter(schedule, breakIndex, day, countsToward);
+  if (firstIdx < 0) return null;
+
+  const lockedOf = (row: BreakRow | undefined) => {
+    if (!row || row.id == null || !lockedStartTimes) return '';
+    return normalizeBreakStartTime(
+      lockedStartTimes[row.id] ?? lockedStartTimes[String(row.id)]
+    );
+  };
+
+  const onFirst = sessionStartTimeOf(schedule[firstIdx]) || lockedOf(schedule[firstIdx]);
+  if (onFirst) return { firstIdx, time: onFirst, orphanIdx: -1 };
+
+  for (let i = firstIdx + 1; i < schedule.length; i++) {
+    const row = schedule[i];
+    if (!row || (row.day || 1) !== day) continue;
+    if (isShowBreakProgramType(row.programType)) break;
+    const pin = sessionStartTimeOf(row) || lockedOf(row);
+    if (pin) return { firstIdx, time: pin, orphanIdx: i };
+  }
+  return { firstIdx, time: '', orphanIdx: -1 };
+}
+
 /** Latest Show Break on this day before `index`, or -1. */
 export function lastShowBreakIndexBefore(
   schedule: BreakRow[],
@@ -139,6 +174,13 @@ export function lastShowBreakIndexBefore(
     if (isShowBreakProgramType(row.programType)) return i;
   }
   return -1;
+}
+
+/** True when this row sits after a Show Break on the same day (session / 2nd-star zone). */
+export function isIndexAfterShowBreak(schedule: BreakRow[], index: number): boolean {
+  const row = schedule[index];
+  if (!row || index < 0) return false;
+  return lastShowBreakIndexBefore(schedule, index, row.day || 1) >= 0;
 }
 
 export function sameShowSession(

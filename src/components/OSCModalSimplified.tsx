@@ -128,6 +128,19 @@ const OSCModalSimplified: React.FC<OSCModalSimplifiedProps> = ({
                 </div>
               </div>
 
+              <div className="text-center mb-4">
+                <a
+                  href="/companion-network-fix.zip"
+                  download="companion-network-fix.zip"
+                  className="block bg-rose-700 hover:bg-rose-600 text-white text-sm py-3 px-6 rounded text-center transition-colors font-semibold"
+                >
+                  Companion Network Fix (TLS / firewall)
+                </a>
+                <div className="text-xs text-rose-200 mt-2">
+                  If Companion cannot reach Railway (&quot;fetch failed&quot;) but the browser can open /health — unzip and run 1-start-companion-tls-fix.bat. Or enable &quot;Allow insecure TLS&quot; in the module.
+                </div>
+              </div>
+
               {/* Offline Show — LAN show laptop */}
               <div className="text-center mb-4">
                 <a

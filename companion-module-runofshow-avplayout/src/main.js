@@ -3,6 +3,7 @@ const UpgradeScripts = require('./upgrades')
 const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
+const { rosApiFetch } = require('./tlsFetch')
 const avClient = require('./avPlayoutClient')
 
 function getWebSocketImpl() {
@@ -749,6 +750,23 @@ class RunOfShowAvPlayoutInstance extends InstanceBase {
 	async fetch(url, options = {}) {
 		const baseUrl = this.getApiUrl()
 		const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`
+		const token = (this.config?.apiToken || '').trim()
+		const insecure = this.config?.tlsInsecure === true || this.config?.tlsInsecure === 'true'
+		if (insecure) {
+			return rosApiFetch(
+				fullUrl,
+				{
+					method: options.method || 'GET',
+					headers: {
+						'Content-Type': 'application/json',
+						...this.getAuthHeaders(),
+						...options.headers,
+					},
+					body: options.body,
+				},
+				{ insecureTls: true, hasToken: !!token }
+			)
+		}
 		const timeoutMs = this.getFetchTimeoutMs()
 		const controller = new AbortController()
 		const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -1409,6 +1427,15 @@ class RunOfShowAvPlayoutInstance extends InstanceBase {
 				label: 'API Token (optional)',
 				width: 12,
 				default: '',
+			},
+			{
+				type: 'checkbox',
+				id: 'tlsInsecure',
+				label: 'Allow insecure TLS (Umbrella / firewall)',
+				width: 12,
+				default: false,
+				tooltip:
+					'Turn ON when Companion cannot reach Railway (fetch failed / certificate). Same as companion-network-fix.zip bats.',
 			},
 			{
 				type: 'number',

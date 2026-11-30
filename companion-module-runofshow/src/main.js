@@ -3,6 +3,7 @@ const UpgradeScripts = require('./upgrades')
 const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
+const { rosApiFetch } = require('./tlsFetch')
 const {
 	normalizeDsmLayoutMode,
 	normalizeDsmStillMode,
@@ -102,17 +103,25 @@ class RunOfShowInstance extends InstanceBase {
 		return { Authorization: `Bearer ${token}` }
 	}
 
+	usesInsecureTls() {
+		const v = this.config?.tlsInsecure
+		return v === true || v === 'true'
+	}
+
 	async fetch(url, options = {}) {
 		const baseUrl = this.getApiUrl()
 		const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`
+		const token = (this.config?.apiToken || '').trim()
 		try {
-			const res = await fetch(fullUrl, {
-				...options,
-				headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders(), ...options.headers },
-			})
-			if (!res.ok) throw new Error(`HTTP ${res.status}`)
-			const text = await res.text()
-			return text ? JSON.parse(text) : null
+			return await rosApiFetch(
+				fullUrl,
+				{
+					method: options.method || 'GET',
+					headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders(), ...options.headers },
+					body: options.body,
+				},
+				{ insecureTls: this.usesInsecureTls(), hasToken: !!token }
+			)
 		} catch (err) {
 			this.log('error', `API request failed: ${err.message}`)
 			throw err
@@ -503,40 +512,43 @@ class RunOfShowInstance extends InstanceBase {
 
 	async apiPost(path, body) {
 		const baseUrl = this.getApiUrl()
-		const res = await fetch(`${baseUrl}${path}`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders() },
-			body: JSON.stringify(body),
-		})
-		if (!res.ok) {
-			const err = await res.text()
-			throw new Error(err || `HTTP ${res.status}`)
-		}
-		return res.json().catch(() => ({}))
+		const token = (this.config?.apiToken || '').trim()
+		return rosApiFetch(
+			`${baseUrl}${path}`,
+			{
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders() },
+				body: JSON.stringify(body),
+			},
+			{ insecureTls: this.usesInsecureTls(), hasToken: !!token }
+		)
 	}
 
 	async apiPut(path, body) {
 		const baseUrl = this.getApiUrl()
-		const res = await fetch(`${baseUrl}${path}`, {
-			method: 'PUT',
-			headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders() },
-			body: JSON.stringify(body),
-		})
-		if (!res.ok) {
-			const err = await res.text()
-			throw new Error(err || `HTTP ${res.status}`)
-		}
-		return res.json().catch(() => ({}))
+		const token = (this.config?.apiToken || '').trim()
+		return rosApiFetch(
+			`${baseUrl}${path}`,
+			{
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json', ...this.getAuthHeaders() },
+				body: JSON.stringify(body),
+			},
+			{ insecureTls: this.usesInsecureTls(), hasToken: !!token }
+		)
 	}
 
 	async apiDelete(path) {
 		const baseUrl = this.getApiUrl()
-		const res = await fetch(`${baseUrl}${path}`, {
-			method: 'DELETE',
-			headers: { ...this.getAuthHeaders() },
-		})
-		if (!res.ok) throw new Error(`HTTP ${res.status}`)
-		return res.json().catch(() => ({}))
+		const token = (this.config?.apiToken || '').trim()
+		return rosApiFetch(
+			`${baseUrl}${path}`,
+			{
+				method: 'DELETE',
+				headers: { ...this.getAuthHeaders() },
+			},
+			{ insecureTls: this.usesInsecureTls(), hasToken: !!token }
+		)
 	}
 
 	getConfigFields() {
@@ -552,9 +564,18 @@ class RunOfShowInstance extends InstanceBase {
 			{
 				type: 'textinput',
 				id: 'apiToken',
-				label: 'API Token (optional until auth enforced)',
+				label: 'API Token (required on Railway)',
 				width: 12,
-				tooltip: 'Integration token from Admin → Integration API tokens. Required when Railway REQUIRE_API_AUTH is enabled.',
+				tooltip: 'Integration token from Admin → Integration API tokens (read + control). Required when Railway REQUIRE_API_AUTH is enabled.',
+			},
+			{
+				type: 'checkbox',
+				id: 'tlsInsecure',
+				label: 'Allow insecure TLS (Umbrella / firewall)',
+				width: 12,
+				default: false,
+				tooltip:
+					'Turn ON when Companion logs "fetch failed" / certificate errors reaching ros-50-production.up.railway.app but the browser can open /health. Uses rejectUnauthorized=false for Railway HTTPS only. Prefer companion-network-fix.zip bats when possible.',
 			},
 			{
 				type: 'textinput',

@@ -121,11 +121,18 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 
+Write-Host 'Rebuilding companion-network-fix.zip...'
+& node (Join-Path $ProjectRoot 'scripts\zip-companion-network-fix.js')
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WARNING: companion-network-fix zip rebuild failed (exit $LASTEXITCODE)."
+}
+
 $OptionalZips = @(
     'companion-module-runofshow-full.zip',
     'companion-module-runofshow-resolume-full.zip',
     'companion-module-runofshow-mitti-full.zip',
     'companion-module-runofshow-avplayout-full.zip',
+    'companion-network-fix.zip',
     'offline-show.zip',
     'offline-kiosk-v4.zip',
     'offline-kiosk-v3.zip',
@@ -165,6 +172,7 @@ $redirectLines = New-Object System.Collections.Generic.List[string]
 [void]$redirectLines.Add('/companion-module-runofshow-resolume-full.zip   /companion-module-runofshow-resolume-full.zip   200')
 [void]$redirectLines.Add('/companion-module-runofshow-mitti-full.zip      /companion-module-runofshow-mitti-full.zip      200')
 [void]$redirectLines.Add('/companion-module-runofshow-avplayout-full.zip  /companion-module-runofshow-avplayout-full.zip  200')
+[void]$redirectLines.Add('/companion-network-fix.zip                     /companion-network-fix.zip                     200')
 [void]$redirectLines.Add('/offline-show.zip                               /offline-show.zip                               200')
 [void]$redirectLines.Add('/offline-kiosk-v3.zip                           /offline-kiosk-v3.zip                           200')
 [void]$redirectLines.Add('/offline-kiosk-v2.zip                           /offline-kiosk-v3.zip                           302')

@@ -2,8 +2,26 @@
 
 export type QaStartMode = 'end' | 'remaining';
 
-/** How Q&A appears on stage displays while the parent cue runs. */
-export type QaDisplayMode = 'sub' | 'flash';
+/**
+ * How Q&A is planned on the parent cue.
+ * - sub: indented Q&A timer row (moderator reminder)
+ * - flash: display flash reminder (no sub row)
+ * - marker: checkbox / hasQA only — no timer, no flash
+ */
+export type QaDisplayMode = 'sub' | 'flash' | 'marker';
+
+export function isQaMarkerOnlyPlan(item: {
+  hasQA?: boolean;
+  qaDisplayMode?: QaDisplayMode | string | null;
+  qaLinkedSubId?: number | null;
+} | null | undefined): boolean {
+  if (!item?.hasQA) return false;
+  const mode = String(item.qaDisplayMode || '').toLowerCase();
+  if (mode === 'marker') return true;
+  // Legacy: hasQA with no sub link and not flash = marker-only
+  if (mode === 'flash' || mode === 'sub') return false;
+  return item.qaLinkedSubId == null;
+}
 
 export function isQaPlanRow(item: { qaIsAutoQa?: boolean } | null | undefined): boolean {
   return item?.qaIsAutoQa === true;
@@ -27,7 +45,7 @@ export type QaPlanDraft = {
    */
   startAtRemainingSeconds: number;
   autoStart: boolean;
-  /** Sub timer (indented row) or flash reminder on displays (no secondary timer). */
+  /** Sub timer, flash reminder, or marker-only (hasQA with no timer). */
   displayMode: QaDisplayMode;
 };
 

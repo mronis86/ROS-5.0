@@ -5,7 +5,7 @@ import {
   lastShowBreakIndexBefore,
   parseBreakStartTimeToSeconds,
   sameShowSession,
-  sessionStartTimeOf,
+  sessionAnchorAfterBreak,
 } from './showBreak';
 import { parseClockToSeconds, resolveTimedMarkerDisplayTime } from './timedMarker';
 
@@ -152,20 +152,19 @@ export function calculateScheduleStartTime(
     }
 
     const breakIdx = lastShowBreakIndexBefore(schedule, idx, itemDay);
-    const firstIdx =
-      breakIdx >= 0
-        ? firstSessionCueIndexAfter(schedule, breakIdx, itemDay, (row) =>
-            itemCountsTowardStartTime(row as ScheduleStartItem, indentedLookup)
-          )
-        : -1;
-    const sessionSec =
-      firstIdx >= 0 ? parseBreakStartTimeToSeconds(sessionStartTimeOf(schedule[firstIdx])) : null;
 
     // A Show Break is a hard clock cut — never add morning durations/offsets after it.
     if (breakIdx >= 0) {
-      if (sessionSec == null || firstIdx < 0) return '';
+      const anchor = sessionAnchorAfterBreak(
+        schedule,
+        breakIdx,
+        itemDay,
+        (row) => itemCountsTowardStartTime(row as ScheduleStartItem, indentedLookup)
+      );
+      const sessionSec = anchor ? parseBreakStartTimeToSeconds(anchor.time) : null;
+      if (!anchor || sessionSec == null || anchor.firstIdx < 0) return '';
       let totalSeconds = 0;
-      for (let i = firstIdx; i < idx; i++) {
+      for (let i = anchor.firstIdx; i < idx; i++) {
         const item = schedule[i];
         if ((item.day || 1) === itemDay && itemCountsTowardStartTime(item, indentedLookup)) {
           totalSeconds +=

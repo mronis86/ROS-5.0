@@ -3018,10 +3018,9 @@ export default function AdminPage() {
                 <h3 className="font-semibold text-white text-sm">Web Polls · capacity</h3>
                 <p className="text-slate-400 text-sm mt-1">
                   Votes land in a soft inbox, then drain into counted totals for Stage / Lower /
-                  Control. <span className="text-slate-300">Fast drain</span> (default) batches many
-                  ballots in one DB trip and keeps emptying while polls are open.{' '}
-                  <span className="text-slate-300">Classic</span> is the old small opportunistic
-                  drain — keep only as a safety fallback.
+                  Control. Use <span className="text-slate-300">Bulk</span> for normal and large
+                  rooms (default). <span className="text-slate-300">Classic</span> is the old ~50
+                  drain — only as a safety fallback, not “better for small polls.”
                 </p>
                 {pollInboxError ? (
                   <p className="mt-2 text-sm text-rose-300">{pollInboxError}</p>
@@ -3040,9 +3039,9 @@ export default function AdminPage() {
                         ? 'border-emerald-500 bg-emerald-950/40 text-emerald-100'
                         : 'border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-500'
                     }`}
-                    title="Bulk commits + steady worker — recommended for small and large rooms"
+                    title="Bulk commits + steady worker — best for small and large rooms"
                   >
-                    Fast (recommended)
+                    Bulk · all rooms (~{pollDrainMode === 'fast' ? pollDrainBatchSize : 400})
                   </button>
                   <button
                     type="button"
@@ -3053,9 +3052,9 @@ export default function AdminPage() {
                         ? 'border-slate-400 bg-slate-800 text-slate-100'
                         : 'border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-500'
                     }`}
-                    title="Old path: ~50 ballots per pass, Redis = 1 DB txn per vote"
+                    title="Legacy path: ~50 ballots per pass; Redis = 1 DB txn per vote"
                   >
-                    Classic (fallback)
+                    Classic · legacy (~50)
                   </button>
                   <span className="text-[11px] text-slate-500">
                     batch ~{pollDrainBatchSize}
@@ -3064,12 +3063,12 @@ export default function AdminPage() {
                 </div>
                 <ul className="mt-2 space-y-1 text-[11px] text-slate-500 list-disc pl-4">
                   <li>
-                    Fast: up to ~{pollDrainBatchSize} ballots / pass, one DB transaction, grouped
-                    option +N updates, board snapshot throttled.
+                    Bulk: up to ~400 ballots / pass, one DB transaction, grouped option +N updates —
+                    better for a quiet room and a 10k spike.
                   </li>
                   <li>
                     Classic: ~50 / pass; Redis still does one DB transaction per ballot — slower under
-                    spikes.
+                    spikes. Not preferred for small polls.
                   </li>
                 </ul>
 
@@ -3116,12 +3115,13 @@ export default function AdminPage() {
                   </button>
                   <span className="text-[11px] text-slate-500">
                     Redis env: {pollInboxRedisConfigured ? 'configured' : 'not set'} · active:{' '}
-                    {pollInboxBackend} · drain: {pollDrainMode}
+                    {pollInboxBackend} · drain:{' '}
+                    {pollDrainMode === 'classic' ? 'classic (~50)' : 'bulk (~400)'}
                   </span>
                 </div>
                 <p className="mt-2 text-[11px] text-slate-500">
-                  Redis inbox absorbs big simultaneous submits; Fast drain still writes the final
-                  counts to Neon. Prefer Redis + Fast for show rooms above a few thousand votes.
+                  Redis inbox absorbs big simultaneous submits; Bulk drain still writes the final
+                  counts to Neon. Prefer Redis + Bulk for show rooms above a few thousand votes.
                 </p>
 
                 <div className="mt-4 rounded-md border border-slate-700/80 bg-slate-950/50 overflow-hidden">
@@ -3133,7 +3133,7 @@ export default function AdminPage() {
                       <thead className="text-slate-500">
                         <tr className="border-b border-slate-800">
                           <th className="px-3 py-1.5 font-medium">Burst size</th>
-                          <th className="px-3 py-1.5 font-medium">Fast + Redis</th>
+                          <th className="px-3 py-1.5 font-medium">Bulk + Redis</th>
                           <th className="px-3 py-1.5 font-medium">Classic + Neon</th>
                         </tr>
                       </thead>
@@ -3194,7 +3194,7 @@ export default function AdminPage() {
                   </div>
                   <p className="text-[10px] text-slate-500">
                     Suggested show combo for larger rooms:{' '}
-                    <span className="text-slate-300">Fast drain + Redis inbox + warm Neon ≥1 CU</span>.
+                    <span className="text-slate-300">Bulk drain + Redis inbox + warm Neon ≥1 CU</span>.
                   </p>
                 </div>
 

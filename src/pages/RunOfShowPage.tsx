@@ -63,6 +63,7 @@ import {
   SHOW_BREAK_PROGRAM_TYPE,
   activeShowSectionBreakIndex,
   firstSessionCueIndexAfter,
+  isIndexAfterShowBreak,
   isIndexFrozenByShowSection,
   isIndexInActiveShowSection,
   isScheduleOnlyProgramType,
@@ -72,6 +73,7 @@ import {
   normalizeBreakStartTime,
   parseBreakStartTimeToSeconds,
   sameShowSession,
+  sessionAnchorAfterBreak,
   sessionStartTimeOf,
 } from '../lib/showBreak';
 
@@ -2183,6 +2185,7 @@ const RunOfShowPage: React.FC = () => {
   const [showOperatorActionsSubmenu, setShowOperatorActionsSubmenu] = useState(false);
   const [showPowerPointSubmenu, setShowPowerPointSubmenu] = useState(false);
   const [showReportsSubmenu, setShowReportsSubmenu] = useState(false);
+  const [showSignalTestsSubmenu, setShowSignalTestsSubmenu] = useState(false);
   const [fullScreenTimerWindow, setFullScreenTimerWindow] = useState<Window | null>(null);
   const [clockWindow, setClockWindow] = useState<Window | null>(null);
   const [dsmClockWindow, setDsmClockWindow] = useState<Window | null>(null);
@@ -5450,6 +5453,74 @@ const RunOfShowPage: React.FC = () => {
       parent.qaLinkedSubId != null ? Number(parent.qaLinkedSubId) : null;
     const userId = user?.id || 'local';
     const userName = user?.full_name || user?.email || 'Local User';
+
+    // ——— Marker only: check hasQA, no timer row, no flash ———
+    if (result.displayMode === 'marker') {
+      let working = [...(scheduleRef.current || [])];
+      if (priorLinked != null) {
+        const prior = working.find((row) => Number(row.id) === priorLinked);
+        if (prior?.qaIsAutoQa) {
+          working = working.filter((row) => Number(row.id) !== priorLinked);
+        }
+        const nextIndented = { ...indentedCuesRef.current };
+        delete nextIndented[priorLinked];
+        indentedCuesRef.current = nextIndented;
+        setIndentedCues(nextIndented);
+      }
+      const pIdx = working.findIndex((item) => Number(item.id) === Number(parentId));
+      if (pIdx < 0) {
+        setQaPlanModalParentId(null);
+        modalLockRowIdRef.current = null;
+        handleModalClosed();
+        alert('Could not find the parent cue for this Q&A. Please try again.');
+        return;
+      }
+      const nextSchedule = [...working];
+      nextSchedule[pIdx] = stampScheduleCheckboxes(
+        clearQaFlashFields({
+          ...nextSchedule[pIdx],
+          hasQA: true,
+          qaLinkedSubId: null,
+          qaDisplayMode: 'marker',
+        }),
+        ['hasQA']
+      );
+      structureDirtyRef.current = true;
+      scheduleRef.current = nextSchedule;
+      setSchedule(nextSchedule);
+      handleUserEditing();
+      setQaPlanModalParentId(null);
+
+      let saveOk = true;
+      try {
+        if (event?.id && priorLinked != null) {
+          try {
+            await DatabaseService.unmarkCueIndented(event.id, priorLinked);
+          } catch (e) {
+            console.warn('Q&A marker: prior indent clear failed:', e);
+          }
+        }
+        if (flushSaveToAPIRef.current) {
+          await flushSaveToAPIRef.current();
+        }
+      } catch (e) {
+        saveOk = false;
+        console.error('Q&A marker save failed:', e);
+        alert('Could not save the Q&A marker. Please try again.');
+      } finally {
+        modalLockRowIdRef.current = null;
+        handleModalClosed();
+      }
+      if (!saveOk) return;
+      logChange('FIELD_UPDATE', `Marked Q&A on "${parent.segmentName}" (no timer)`, {
+        changeType: 'FIELD_CHANGE',
+        itemId: parentId,
+        itemName: parent.segmentName,
+        fieldName: 'hasQA',
+        details: { qaDisplayMode: 'marker' },
+      });
+      return;
+    }
 
     // ——— Flash reminder: plan lives on parent only (no indented sub-timer row) ———
     if (result.displayMode === 'flash') {
@@ -9486,17 +9557,31 @@ const RunOfShowPage: React.FC = () => {
     );
     if (!ok) return;
 
+    // Keep a session ★ the operator already set below this break; otherwise default to first cue.
+    const existingSessionIdx =
+      sessionStartCueId != null
+        ? schedule.findIndex((row) => row.id === sessionStartCueId)
+        : -1;
+    const keepExisting =
+      existingSessionIdx > breakIndex &&
+      (schedule[existingSessionIdx]?.day || 1) === day &&
+      !isShowBreakProgramType(schedule[existingSessionIdx]?.programType);
+    const sessionTargetId = keepExisting
+      ? sessionStartCueId
+      : next?.item.id ?? null;
+
     const updatedOn = schedule.map((row) => ({
       ...row,
       sectionStarted: isShowBreakProgramType(row.programType)
         ? row.id === breakItemId
         : row.sectionStarted,
-      isSessionStartCue: next ? row.id === next.item.id : false,
-      sessionStartOvertime: next && row.id === next.item.id ? 0 : row.sessionStartOvertime,
+      isSessionStartCue: sessionTargetId != null && row.id === sessionTargetId,
+      sessionStartOvertime:
+        sessionTargetId != null && row.id === sessionTargetId ? 0 : row.sessionStartOvertime,
     }));
     setSchedule(updatedOn);
     void persistScheduleNow(updatedOn);
-    setSessionStartCueId(next?.item.id ?? null);
+    setSessionStartCueId(sessionTargetId);
     setSessionShowStartOvertime(0);
     setInShowNudgeDismissed(false);
     inShowNudgeRunKeyRef.current = null;
@@ -9831,6 +9916,7 @@ const RunOfShowPage: React.FC = () => {
   const powerPointFlyoutRef = useRef<HTMLDivElement>(null);
   const importExportFlyoutRef = useRef<HTMLDivElement>(null);
   const reportsFlyoutRef = useRef<HTMLDivElement>(null);
+  const signalTestsFlyoutRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!showMenuDropdown) return;
@@ -9850,6 +9936,9 @@ const RunOfShowPage: React.FC = () => {
       if (showReportsSubmenu) {
         clampMenuPanelToViewport(reportsFlyoutRef.current, 'flyout', panel);
       }
+      if (showSignalTestsSubmenu) {
+        clampMenuPanelToViewport(signalTestsFlyoutRef.current, 'flyout', panel);
+      }
     };
 
     clampAll();
@@ -9867,6 +9956,7 @@ const RunOfShowPage: React.FC = () => {
     showImportExportSubmenu,
     importExportGroup,
     showReportsSubmenu,
+    showSignalTestsSubmenu,
   ]);
 
   useEffect(() => {
@@ -9879,6 +9969,7 @@ const RunOfShowPage: React.FC = () => {
       setShowMenuDropdown(false);
       setShowImportExportSubmenu(false);
       setImportExportGroup(null);
+      setShowSignalTestsSubmenu(false);
     };
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
@@ -13420,10 +13511,44 @@ const RunOfShowPage: React.FC = () => {
       }
     };
     if (insertRowPosition !== null) {
-      // Insert at specific position (below the current row)
+      // Insert at specific position (below the current row).
+      // If this lands as the new first cue after a Show Break, inherit the session clock pin
+      // so afternoon start times do not blank out.
+      const insertAt = insertRowPosition + 1;
       setSchedule(prev => {
         const newSchedule = [...prev];
-        newSchedule.splice(insertRowPosition + 1, 0, item);
+        let inserted: ScheduleItem = { ...item };
+        if (!isIndentedItem && !isShowBreakProgramType(inserted.programType)) {
+          const day = inserted.day || 1;
+          const breakIdx = lastShowBreakIndexBefore(newSchedule, insertAt, day);
+          if (breakIdx >= 0) {
+            const prevFirstIdx = firstSessionCueIndexAfter(
+              newSchedule,
+              breakIdx,
+              day,
+              (row) => itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
+            );
+            // Becoming the new first session cue (insert at or before previous first).
+            if (prevFirstIdx < 0 || insertAt <= prevFirstIdx) {
+              const orphanPin =
+                prevFirstIdx >= 0 ? sessionStartTimeOf(newSchedule[prevFirstIdx]) : '';
+              const pin =
+                orphanPin ||
+                normalizeBreakStartTime(lockedStartTimes[inserted.id]) ||
+                '';
+              if (pin && !sessionStartTimeOf(inserted)) {
+                inserted = { ...inserted, sessionStartTime: pin };
+              }
+              if (orphanPin && prevFirstIdx >= 0) {
+                const prevFirst = newSchedule[prevFirstIdx];
+                if (prevFirst) {
+                  newSchedule[prevFirstIdx] = { ...prevFirst, sessionStartTime: undefined };
+                }
+              }
+            }
+          }
+        }
+        newSchedule.splice(insertAt, 0, inserted);
         return newSchedule;
       });
       setInsertRowPosition(null);
@@ -15242,24 +15367,20 @@ const RunOfShowPage: React.FC = () => {
     }
 
     const breakIdx = lastShowBreakIndexBefore(schedule, index, itemDay);
-    const firstIdx =
-      breakIdx >= 0
-        ? firstSessionCueIndexAfter(schedule, breakIdx, itemDay, (row) =>
-            itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
-          )
-        : -1;
-    const sessionSec =
-      firstIdx >= 0
-        ? parseBreakStartTimeToSeconds(
-            sessionStartTimeOf(schedule[firstIdx]) || lockedStartTimes[schedule[firstIdx].id]
-          )
-        : null;
 
     // Show Break is a hard clock cut — morning durations/offsets never continue past it.
     if (breakIdx >= 0) {
-      if (sessionSec == null || firstIdx < 0) return '';
+      const anchor = sessionAnchorAfterBreak(
+        schedule,
+        breakIdx,
+        itemDay,
+        (row) => itemCountsTowardStartTime(row as ScheduleItem, indentedCues),
+        lockedStartTimes
+      );
+      const sessionSec = anchor ? parseBreakStartTimeToSeconds(anchor.time) : null;
+      if (!anchor || sessionSec == null || anchor.firstIdx < 0) return '';
       let sessionSeconds = 0;
-      for (let i = firstIdx; i < index; i++) {
+      for (let i = anchor.firstIdx; i < index; i++) {
         const item = schedule[i];
         if ((item.day || 1) === itemDay && itemCountsTowardStartTime(item, indentedCues)) {
           sessionSeconds += (item.durationHours || 0) * 3600 + (item.durationMinutes || 0) * 60 + (item.durationSeconds || 0);
@@ -15294,29 +15415,43 @@ const RunOfShowPage: React.FC = () => {
 
   useEffect(() => {
     if (!schedule.length) return;
-    const pins: { id: number; time: string }[] = [];
+    const moveToFirst: { id: number; time: string }[] = [];
+    const clearOrphans = new Set<number>();
     schedule.forEach((item, index) => {
       if (!isShowBreakProgramType(item.programType)) return;
       const day = item.day || 1;
-      const firstIdx = firstSessionCueIndexAfter(schedule, index, day, (row) =>
-        itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
+      const anchor = sessionAnchorAfterBreak(
+        schedule,
+        index,
+        day,
+        (row) => itemCountsTowardStartTime(row as ScheduleItem, indentedCues),
+        lockedStartTimes
       );
-      if (firstIdx < 0) return;
-      const first = schedule[firstIdx];
-      if (sessionStartTimeOf(first)) return;
-      const pin = normalizeBreakStartTime(
-        lockedStartTimes[first.id] || calculateStartTime(firstIdx)
-      );
-      if (pin) pins.push({ id: first.id, time: pin });
+      if (!anchor || !anchor.time) return;
+      const first = schedule[anchor.firstIdx];
+      if (!first) return;
+      if (!sessionStartTimeOf(first)) {
+        moveToFirst.push({ id: first.id, time: anchor.time });
+      }
+      if (anchor.orphanIdx >= 0) {
+        const orphan = schedule[anchor.orphanIdx];
+        if (orphan?.id != null) clearOrphans.add(orphan.id);
+      }
     });
-    if (!pins.length) return;
+    if (!moveToFirst.length && !clearOrphans.size) return;
     setSchedule((prev) =>
       prev.map((row) => {
-        const pin = pins.find((entry) => entry.id === row.id);
-        return pin && !sessionStartTimeOf(row) ? { ...row, sessionStartTime: pin.time } : row;
+        const pin = moveToFirst.find((entry) => entry.id === row.id);
+        if (pin && !sessionStartTimeOf(row)) {
+          return { ...row, sessionStartTime: pin.time };
+        }
+        if (clearOrphans.has(row.id) && sessionStartTimeOf(row)) {
+          return { ...row, sessionStartTime: undefined };
+        }
+        return row;
       })
     );
-  }, [schedule, indentedCues]);
+  }, [schedule, indentedCues, lockedStartTimes]);
 
   // Export current event schedule as CSV (used by menu and Google Sheet modal shortcut)
   const handleExportCSV = () => {
@@ -17702,6 +17837,7 @@ const RunOfShowPage: React.FC = () => {
                       setShowOperatorActionsSubmenu(false);
                       setShowPowerPointSubmenu(false);
                       setShowReportsSubmenu(false);
+                      setShowSignalTestsSubmenu(false);
                     }
                   }}
                   className="px-3 py-2 bg-slate-600 hover:bg-slate-500 text-white rounded-lg transition-colors"
@@ -17803,6 +17939,7 @@ const RunOfShowPage: React.FC = () => {
                             setShowImportExportSubmenu(false);
                             setImportExportGroup(null);
                             setShowReportsSubmenu(false);
+                            setShowSignalTestsSubmenu(false);
                           }}
                           className="w-full px-4 py-2 text-left text-white hover:bg-slate-700 transition-colors flex items-center justify-between gap-3"
                           title="Use PowerPoint with this Run of Show"
@@ -17919,6 +18056,7 @@ const RunOfShowPage: React.FC = () => {
                             setShowImportExportSubmenu(false);
                             setImportExportGroup(null);
                             setShowReportsSubmenu(false);
+                            setShowSignalTestsSubmenu(false);
                           }}
                           className="w-full px-4 py-2 text-left text-white hover:bg-slate-700 transition-colors flex items-center justify-between gap-3"
                         >
@@ -18204,6 +18342,7 @@ const RunOfShowPage: React.FC = () => {
                             setShowOperatorActionsSubmenu(false);
                             setShowPowerPointSubmenu(false);
                             setShowReportsSubmenu(false);
+                            setShowSignalTestsSubmenu(false);
                           }}
                           className="w-full px-4 py-2 text-left text-white hover:bg-slate-700 transition-colors flex items-center justify-between gap-3"
                         >
@@ -18379,6 +18518,7 @@ const RunOfShowPage: React.FC = () => {
                             setImportExportGroup(null);
                             setShowOperatorActionsSubmenu(false);
                             setShowPowerPointSubmenu(false);
+                            setShowSignalTestsSubmenu(false);
                           }}
                           className="w-full px-4 py-2 text-left text-white hover:bg-slate-700 transition-colors flex items-center justify-between gap-3"
                         >
@@ -18476,46 +18616,76 @@ const RunOfShowPage: React.FC = () => {
                         Viewers ({viewers.length})
                       </button>
                       {canAccessAdmin(user) && (
-                        <>
+                        <div className="relative">
                           <button
                             type="button"
                             onClick={() => {
-                              setShowMenuDropdown(false);
-                              setSocketPresenceAlertTestPreview(true);
-                              setSocketPresenceAlertDismissed(false);
-                              setShowSocketPresenceAlert(true);
+                              setShowSignalTestsSubmenu(!showSignalTestsSubmenu);
+                              setShowOperatorActionsSubmenu(false);
+                              setShowPowerPointSubmenu(false);
+                              setShowImportExportSubmenu(false);
+                              setImportExportGroup(null);
+                              setShowReportsSubmenu(false);
                             }}
-                            className="w-full px-4 py-2 text-left text-amber-200 hover:bg-slate-700 transition-colors flex items-center gap-3"
-                            title="Preview the Live connection issue popup (does not drop your socket)"
+                            className="w-full px-4 py-2 text-left text-amber-200 hover:bg-slate-700 transition-colors flex items-center justify-between gap-3"
+                            title="Admin-only sync / live-connection signal tests"
                           >
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            <span className="flex items-center gap-3">
+                              <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" />
+                              </svg>
+                              Signal tests
+                            </span>
+                            <svg
+                              className={`w-4 h-4 flex-shrink-0 transition-transform ${showSignalTestsSubmenu ? 'rotate-90' : ''}`}
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                             </svg>
-                            Test sync alert
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowMenuDropdown(false);
-                              setSocketPresenceAlertTestPreview(false);
-                              setSocketPresenceAlertDismissed(false);
-                              socketWatchStartedAtRef.current = 0;
-                              if (event?.id) {
-                                socketClient.disconnect(event.id);
-                              }
-                              setSocketLiveConnected(false);
-                              setShowSocketPresenceAlert(true);
-                            }}
-                            className="w-full px-4 py-2 text-left text-amber-200 hover:bg-slate-700 transition-colors flex items-center gap-3"
-                            title="Actually disconnect Socket.IO so you can verify detection + Retry"
-                          >
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 5.636l-12.728 12.728M5.636 5.636l12.728 12.728" />
-                            </svg>
-                            Simulate sync drop
-                          </button>
-                        </>
+                          {showSignalTestsSubmenu && (
+                            <div
+                              ref={signalTestsFlyoutRef}
+                              className="absolute top-0 z-[60] w-64 py-1 bg-slate-800 border border-slate-600 rounded-lg shadow-lg"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMenuDropdown(false);
+                                  setShowSignalTestsSubmenu(false);
+                                  setSocketPresenceAlertTestPreview(true);
+                                  setSocketPresenceAlertDismissed(false);
+                                  setShowSocketPresenceAlert(true);
+                                }}
+                                className="w-full px-4 py-2 text-left text-amber-200 hover:bg-slate-700 transition-colors"
+                                title="Preview the Live connection issue popup (does not drop your socket)"
+                              >
+                                Test sync alert
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMenuDropdown(false);
+                                  setShowSignalTestsSubmenu(false);
+                                  setSocketPresenceAlertTestPreview(false);
+                                  setSocketPresenceAlertDismissed(false);
+                                  socketWatchStartedAtRef.current = 0;
+                                  if (event?.id) {
+                                    socketClient.disconnect(event.id);
+                                  }
+                                  setSocketLiveConnected(false);
+                                  setShowSocketPresenceAlert(true);
+                                }}
+                                className="w-full px-4 py-2 text-left text-amber-200 hover:bg-slate-700 transition-colors"
+                                title="Actually disconnect Socket.IO so you can verify detection + Retry"
+                              >
+                                Simulate sync drop
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )}
                       <button
                         onClick={() => {
@@ -20269,17 +20439,18 @@ const RunOfShowPage: React.FC = () => {
                      title={isRowLockedByOther(item.id) ? rowEditorLabel(item.id) : undefined}
                    >
                    <div className="flex items-center gap-1">
-                     {/* Star button for marking START cue */}
+                     {/* Star: yellow = SHOW START (morning); cyan = session START after a Show Break */}
                      {!isShowBreakProgramType(item.programType) && (
                      <button
                        onClick={async () => {
                          const fullIndex = schedule.findIndex((row) => row.id === item.id);
-                         const inSection = isIndexInActiveShowSection(schedule, fullIndex);
+                         const afterBreak = isIndexAfterShowBreak(schedule, fullIndex);
                          if (isIndexFrozenByShowSection(schedule, fullIndex)) {
-                           alert('Morning offsets are frozen. Turn Section On and use the cyan star for the next session.');
+                           alert('Morning offsets are frozen. Use the cyan session star on cues below the Show Break.');
                            return;
                          }
-                         if (inSection) {
+                         // Rows after a Show Break always use the session ★ (not the yellow morning START).
+                         if (afterBreak) {
                            const newId = sessionStartCueId === item.id ? null : item.id;
                            setSessionStartCueId(newId);
                            setSessionShowStartOvertime(0);
@@ -20347,21 +20518,25 @@ const RunOfShowPage: React.FC = () => {
                          }
                        }}
                        className={`w-7 h-7 flex items-center justify-center text-xl rounded transition-colors bg-slate-700 hover:bg-slate-600 ${
-                         (isIndexInActiveShowSection(schedule, schedule.findIndex((row) => row.id === item.id))
+                         (isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
                           ? sessionStartCueId === item.id || !!item.isSessionStartCue
                           : startCueId === item.id)
-                           ? (isIndexInActiveShowSection(schedule, schedule.findIndex((row) => row.id === item.id))
+                           ? (isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
                              ? 'text-cyan-300'
                              : 'text-yellow-400')
-                           : 'text-slate-400 hover:text-yellow-400'
+                           : (isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
+                             ? 'text-slate-400 hover:text-cyan-300'
+                             : 'text-slate-400 hover:text-yellow-400')
                        }`}
                        title={
-                         isIndexInActiveShowSection(schedule, schedule.findIndex((row) => row.id === item.id))
-                           ? (sessionStartCueId === item.id ? 'Unmark session START' : 'Mark as session START')
+                         isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
+                           ? (sessionStartCueId === item.id || !!item.isSessionStartCue
+                             ? 'Unmark session START'
+                             : 'Mark as session START (after Show Break)')
                            : (startCueId === item.id ? 'Unmark as SHOW START' : 'Mark as SHOW START')
                        }
                      >
-                       {(isIndexInActiveShowSection(schedule, schedule.findIndex((row) => row.id === item.id))
+                       {(isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
                          ? sessionStartCueId === item.id || !!item.isSessionStartCue
                          : startCueId === item.id)
                          ? '⭐'
@@ -23881,6 +24056,16 @@ const RunOfShowPage: React.FC = () => {
                 startAtRemainingSeconds: Number(parent.qaFlashAtRemainingSeconds) || 0,
                 autoStart: parent.qaFlashAuto !== false,
               }
+            : String(parent.qaDisplayMode || '') === 'marker' ||
+                (!!parent.hasQA && !linkedSub && String(parent.qaDisplayMode || '') !== 'sub')
+              ? {
+                  label: 'Q&A',
+                  displayMode: 'marker' as const,
+                  durationSeconds: 60,
+                  startMode: 'end' as const,
+                  startAtRemainingSeconds: 60,
+                  autoStart: false,
+                }
             : linkedSub
               ? {
                   label: String(linkedSub.segmentName || 'Q&A'),

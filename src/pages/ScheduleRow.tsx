@@ -1485,7 +1485,7 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
                       ? 'Only EDITORs can edit Q&A settings'
                       : qaIsFlash
                         ? `Q&A flash reminder on this cue${qaFlashAt ? ` (starts @ ${qaFlashAt} remaining)` : ''} — details under Segment Name`
-                        : 'Plan Q&A sub timer or flash reminder'
+                        : 'Plan a Q&A timer for the moderator, or mark Q&A without a timer'
                 }
               />
               <span className="text-base font-medium text-white">Q&A</span>
