@@ -14,6 +14,7 @@ const {
   clampLiveHours,
 } = require('./session-schedule');
 const { injectRemoteWebrtcCodecShim } = require('./remote-webrtc-codec-shim');
+const ndiNetwork = require('./ndi-network');
 
 /** Keep display awake (Electron powerSaveBlocker + optional 1px mouse nudge). */
 let powerSaveId = null;
@@ -23,7 +24,7 @@ let mouseJiggleTimer = null;
 // kiosk-data/ next to the portable exe when packaged — see electron/token-store.js.
 const userDataRoot = path.join(
   process.env.LOCALAPPDATA || os.tmpdir(),
-  'ros-offline-kiosk-v4'
+  'ros-offline-kiosk-v5'
 );
 fs.mkdirSync(userDataRoot, { recursive: true });
 app.setPath('userData', userDataRoot);
@@ -329,7 +330,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: '#0b1220',
-    title: 'SINOR Track · Offline Kiosk V4',
+    title: 'SINOR Track · Offline Kiosk V5',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -513,9 +514,32 @@ ipcMain.handle('kiosk:getBootstrap', async () => {
     offlineShowUrl: offlineShow.OFFLINE_SHOW_URL,
     offlineShowRunning: status.running,
     outputsEngine: 'weblinked',
-    version: 'V4',
+    version: 'V5',
     token: status.token || offlineShow.getStoredTokenStatus(),
   };
+});
+
+ipcMain.handle('kiosk:getNdiNetwork', async () => {
+  try {
+    return ndiNetwork.getNdiNetworkStatus();
+  } catch (e) {
+    return {
+      ok: false,
+      adapters: [],
+      error: e instanceof Error ? e.message : 'NDI network status failed',
+    };
+  }
+});
+
+ipcMain.handle('kiosk:setNdiNetwork', async (_evt, payload) => {
+  try {
+    return ndiNetwork.setNdiNetwork(payload || {});
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'Could not set NDI network',
+    };
+  }
 });
 
 ipcMain.handle('kiosk:getSystemHealth', async () => {
@@ -592,9 +616,14 @@ ipcMain.handle('kiosk:listSystemDisplays', async () => {
 
 ipcMain.handle('kiosk:startWebLinked', async (_evt, payload) => {
   try {
+    // Re-read Access Manager NIC selection before spawn (NDI loads config at process start).
+    const nic = ndiNetwork.ensureNdiNetworkBeforeLaunch();
     const result = await weblinked.startWebLinked({ force: Boolean(payload?.force) });
     reclaimKioskFocus();
-    return result;
+    return {
+      ...result,
+      ndiNetwork: nic,
+    };
   } catch (e) {
     reclaimKioskFocus();
     return {

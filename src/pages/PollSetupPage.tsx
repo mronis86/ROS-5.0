@@ -648,7 +648,7 @@ export default function PollSetupPage() {
                     onClick={() => setShowQrDownload((v) => !v)}
                     className="w-full px-2.5 py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-slate-600"
                   >
-                    {showQrDownload ? 'Hide download options' : 'Download QR…'}
+                    {showQrDownload ? 'Hide download' : 'Download QR Code'}
                   </button>
                   <button
                     type="button"
@@ -656,7 +656,7 @@ export default function PollSetupPage() {
                     onClick={() => void rotateQr()}
                     className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-600 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
                   >
-                    {rotateBusy ? 'Rotating…' : 'New QR / link'}
+                    {rotateBusy ? 'Rotating…' : 'New QR Code / Link'}
                   </button>
                 </div>
               </div>

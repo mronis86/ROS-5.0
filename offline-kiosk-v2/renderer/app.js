@@ -1,5 +1,5 @@
 const MAX_DISPLAYS = 8;
-const DISPLAYS_STORAGE_KEY = 'ros-offline-kiosk-v2-displays-v4';
+const DISPLAYS_STORAGE_KEY = 'ros-offline-kiosk-v2-displays-v5';
 
 const REMOTE_DEFAULTS = {
   vdo: 'https://vdo.ninja/',
@@ -78,7 +78,8 @@ function defaultWlSettingsForDisplay(row) {
     previewFactor: 4,
     sharedName: defaultNdiNameForDisplay(row),
     screenDisplay: 0,
-    ndi: [{ name: defaultNdiNameForDisplay(row), alpha: true }],
+    // Alpha off by default: Spark / many receivers show blank on BGRA keyed NDI.
+    ndi: [{ name: defaultNdiNameForDisplay(row), alpha: false }],
     outputs: {
       ndi: true,
       shared: false,
@@ -97,7 +98,7 @@ function normalizeWlSettings(raw, row) {
     ? src.ndi
         .map((n) => ({
           name: String(n?.name || '').trim(),
-          alpha: n?.alpha !== false,
+          alpha: n?.alpha === true,
         }))
         .filter((n) => n.name)
     : [];
@@ -190,6 +191,7 @@ function loadDisplays() {
   try {
     const raw =
       localStorage.getItem(DISPLAYS_STORAGE_KEY) ||
+      localStorage.getItem('ros-offline-kiosk-v2-displays-v4') ||
       localStorage.getItem('ros-offline-kiosk-v2-displays-v3') ||
       localStorage.getItem('ros-offline-kiosk-v2-displays-v2');
     if (!raw) return defaultDisplays();
@@ -2806,7 +2808,7 @@ function renderWlNdiRows(rows) {
   const host = $('#wlNdiList');
   if (!host) return;
   host.innerHTML = '';
-  const list = Array.isArray(rows) && rows.length ? rows : [{ name: 'SINOR', alpha: true }];
+  const list = Array.isArray(rows) && rows.length ? rows : [{ name: 'SINOR', alpha: false }];
   for (const row of list) {
     const wrap = document.createElement('div');
     wrap.className = 'wl-ndi-row';
@@ -2821,7 +2823,7 @@ function renderWlNdiRows(rows) {
     alphaLabel.className = 'wl-ndi-alpha';
     const alpha = document.createElement('input');
     alpha.type = 'checkbox';
-    alpha.checked = row.alpha !== false;
+    alpha.checked = row.alpha === true;
     alpha.dataset.ndiAlpha = '1';
     alphaLabel.appendChild(alpha);
     alphaLabel.appendChild(document.createTextNode('Alpha'));
@@ -2832,7 +2834,7 @@ function renderWlNdiRows(rows) {
     remove.addEventListener('click', () => {
       wrap.remove();
       if (!$('#wlNdiList')?.querySelector('.wl-ndi-row')) {
-        renderWlNdiRows([{ name: '', alpha: true }]);
+        renderWlNdiRows([{ name: '', alpha: false }]);
       }
     });
     wrap.appendChild(input);
@@ -2853,7 +2855,7 @@ function collectWlNdiRows() {
     seen.add(key);
     rows.push({
       name,
-      alpha: Boolean(wrap.querySelector('[data-ndi-alpha]')?.checked),
+      alpha: wrap.querySelector('[data-ndi-alpha]')?.checked === true,
     });
   }
   return rows;
@@ -2906,6 +2908,51 @@ function fillWlScreenDisplayOptions(displays, selectedIndex = 0) {
   }
   const max = list.length - 1;
   sel.value = String(Math.min(want, Math.max(0, max)));
+}
+
+/** Machine-wide NDI Access Manager NIC (not per card). */
+async function refreshWlNdiNetworkSelect() {
+  const sel = $('#wlNdiNetwork');
+  const hint = $('#wlNdiNetworkHint');
+  if (!sel) return null;
+  if (!window.kiosk?.getNdiNetwork) {
+    sel.innerHTML = '<option value="">Auto (NDI Tools not managed here)</option>';
+    if (hint) hint.textContent = 'NDI network picker needs the Electron kiosk.';
+    return null;
+  }
+  const status = await window.kiosk.getNdiNetwork();
+  const adapters = Array.isArray(status?.adapters) ? status.adapters : [];
+  const selected = String(status?.selected || '');
+  sel.innerHTML = '';
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = 'Auto (all adapters)';
+  sel.appendChild(auto);
+  for (const a of adapters) {
+    const opt = document.createElement('option');
+    opt.value = a.address;
+    opt.textContent = a.label || `${a.name} · ${a.address}`;
+    sel.appendChild(opt);
+  }
+  if (selected && adapters.some((a) => a.address === selected)) {
+    sel.value = selected;
+  } else {
+    sel.value = '';
+  }
+  if (hint) {
+    const mode = selected ? `Locked to ${selected}` : 'Auto';
+    hint.textContent = `${mode}. Writes NDI Access Manager (%ProgramData%\\NDI). Restart WebLinked after change.`;
+  }
+  return status;
+}
+
+async function applyWlNdiNetworkSelection() {
+  if (!window.kiosk?.setNdiNetwork) {
+    return { ok: true, skipped: true };
+  }
+  const sel = $('#wlNdiNetwork');
+  const address = sel ? String(sel.value || '').trim() : '';
+  return window.kiosk.setNdiNetwork({ address });
 }
 
 function collectWlSettingsFromForm() {
@@ -2996,6 +3043,7 @@ function fillWlSettingsForm(settings, backends = []) {
   gateWlBackend('#wlOutOmt', 'omt', backends);
   syncWlNdiSectionEnabled();
   syncWlScreenSectionEnabled();
+  void refreshWlNdiNetworkSelect();
 }
 
 async function openSimpleWlSettings(displayId) {
@@ -3076,10 +3124,22 @@ async function applySimpleWlSettings() {
   row.wlSettings = settings;
   saveDisplays();
 
+  const nicResult = await applyWlNdiNetworkSelection();
+  if (nicResult && nicResult.ok === false) {
+    if (applyBtn) applyBtn.disabled = false;
+    setWlSettingsNote(nicResult.error || 'Could not set NDI network adapter.');
+    setDisplayNote(nicResult.error || 'NDI network adapter change failed.');
+    return;
+  }
+
   // Disabled cards: persist settings only — do not create WebLinked sources / NDI ghosts.
   if (!isDisplayArmed(row.id)) {
     if (applyBtn) applyBtn.disabled = false;
-    setWlSettingsNote(`Saved ${row.name} (card disabled — Enable to push outputs).`);
+    const nicNote =
+      nicResult?.restartedNeeded || nicResult?.mode === 'manual'
+        ? ' NDI NIC saved — Restart WebLinked when you Enable.'
+        : '';
+    setWlSettingsNote(`Saved ${row.name} (card disabled — Enable to push outputs).${nicNote}`);
     setDisplayNote(`${row.name} settings saved. Enable the card to start NDI/outputs.`);
     renderDisplays();
     return;
@@ -3094,6 +3154,28 @@ async function applySimpleWlSettings() {
     result.notes = [`Saved ${row.name}`, ...notes];
   }
 
+  // Re-assert URL after output changes so a blank/stale CEF tab is not left
+  // advertising NDI with zero frames.
+  if (result?.ok && window.kiosk?.setOutputArmed) {
+    const url = (row.url || pageUrlForDisplay(row) || '').trim();
+    if (/^https?:\/\//i.test(url)) {
+      const touched = await window.kiosk.setOutputArmed({
+        id: row.id,
+        source: wlSourceId(row),
+        name: row.name,
+        armed: true,
+        url,
+        force: true,
+      });
+      if (!touched?.ok) {
+        result = {
+          ...result,
+          warning: touched?.error || 'Outputs saved but URL reload failed',
+        };
+      }
+    }
+  }
+
   if (applyBtn) applyBtn.disabled = false;
 
   if (!result?.ok) {
@@ -3104,11 +3186,15 @@ async function applySimpleWlSettings() {
   }
 
   const notes = Array.isArray(result.notes) ? result.notes.filter(Boolean) : [];
+  if (nicResult?.selected) notes.push(`NDI NIC · ${nicResult.selected}`);
+  else if (nicResult?.ok && !nicResult.skipped) notes.push('NDI NIC · Auto');
+  if (nicResult?.restartedNeeded) notes.push('Restart WebLinked for NIC');
   const warn = result.warning ? ` · ${result.warning}` : '';
   setWlSettingsNote((notes.length ? notes.join(' · ') : 'Saved.') + warn);
   setDisplayNote(`${row.name} settings applied (this card’s source only).`);
   renderDisplays();
   void refreshWebLinkedStatus();
+  void refreshWlNdiNetworkSelect();
 }
 
 let wlPreviewBusy = false;
@@ -4770,7 +4856,7 @@ async function bootstrap() {
   });
   $('#wlNdiAddBtn')?.addEventListener('click', () => {
     const existing = collectWlNdiRows();
-    existing.push({ name: '', alpha: true });
+    existing.push({ name: '', alpha: false });
     renderWlNdiRows(existing);
     syncWlNdiSectionEnabled();
     const last = $('#wlNdiList')?.querySelector('.wl-ndi-row:last-child input[data-ndi-name]');
@@ -4886,7 +4972,7 @@ async function bootstrap() {
   try {
     const data = window.kiosk ? await window.kiosk.getBootstrap() : null;
     if ($('#footerMeta')) {
-      $('#footerMeta').textContent = data?.version || 'V4';
+      $('#footerMeta').textContent = data?.version || 'V5';
     }
     if (data?.token) {
       applyConnectivity({ token: data.token });

@@ -1,5 +1,5 @@
 /**
- * Zip offline-kiosk-v2/ → public/offline-kiosk-v4.zip (fetched by install-offline-kiosk.bat).
+ * Zip offline-kiosk-v2/ → public/offline-kiosk-v5.zip (fetched by install-offline-kiosk.bat).
  * Operators download the .bat from the site, not this zip.
  * Omits node_modules and WebLinked binary payload (~390MB).
  */
@@ -10,9 +10,9 @@ const archiver = require('archiver');
 
 const projectRoot = path.resolve(__dirname, '..');
 const sourcePath = path.join(projectRoot, 'offline-kiosk-v2');
-const zipPath = path.join(projectRoot, 'public', 'offline-kiosk-v4.zip');
+const zipPath = path.join(projectRoot, 'public', 'offline-kiosk-v5.zip');
 const buildUiScript = path.join(sourcePath, 'engines', 'offline-show', 'scripts', 'build-ui.js');
-const prefix = 'offline-kiosk-v4';
+const prefix = 'offline-kiosk-v5';
 
 function shouldSkip(relPosix) {
   const rel = relPosix.replace(/\\/g, '/');
@@ -60,12 +60,13 @@ call "launcher\\start-offline-kiosk.bat"
 endlocal
 `;
 
-const readme = `ROS Offline Kiosk V4 (package used by install-offline-kiosk.bat)
+const readme = `ROS Offline Kiosk V5 (package used by install-offline-kiosk.bat)
 
 Preferred: download install-offline-kiosk.bat from ROS and run it.
-It installs this package under %LOCALAPPDATA%\\ROS-Offline-Kiosk\\offline-kiosk-v4.
+It installs this package under %LOCALAPPDATA%\\ROS-Offline-Kiosk\\offline-kiosk-v5.
 
-Includes token soft-save, prefer Cloud on start, PPT Bridge + vMix Bridge status tabs.
+Includes NDI NIC picker (Access Manager), opaque Full NDI defaults for Spark,
+token soft-save, prefer Cloud on start, PPT Bridge + vMix Bridge status tabs.
 
 Manual:
 1. Unzip this folder.

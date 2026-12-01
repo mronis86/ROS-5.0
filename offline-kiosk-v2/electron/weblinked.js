@@ -1399,12 +1399,13 @@ async function applySimpleSettings(payload = {}) {
       seen.add(name.toLowerCase());
       desired.push({
         name,
-        alpha: row?.alpha !== false,
+        // Default opaque Full NDI — alpha/BGRA often shows as “connected but black” on Spark.
+        alpha: row?.alpha === true,
       });
     }
 
     if (desired.length === 0) {
-      desired.push({ name: sourceId ? `SINOR-${sourceId}` : 'SINOR', alpha: true });
+      desired.push({ name: sourceId ? `SINOR-${sourceId}` : 'SINOR', alpha: false });
     }
 
     const existingNdi = outputsOfKind(current, 'ndi');
@@ -1425,34 +1426,30 @@ async function applySimpleSettings(payload = {}) {
     for (const wantNdi of desired) {
       const key = wantNdi.name.toLowerCase();
       const have = byName.get(key);
+      // Solid background so the engine always has a composite path (frames climb;
+      // Spark/Studio Monitor get a visible raster even when the page is transparent).
+      const ndiBody = {
+        kind: 'ndi',
+        name: wantNdi.name,
+        options: { alpha: wantNdi.alpha },
+        background: 'colour',
+        background_colour: '#000000',
+      };
       if (!have) {
-        const added = await postApi(
-          '/api/output/add',
-          {
-            kind: 'ndi',
-            name: wantNdi.name,
-            options: { alpha: wantNdi.alpha },
-          },
-          apiOpts
-        );
+        const added = await postApi('/api/output/add', ndiBody, apiOpts);
         if (!added.ok) return { ...added, notes };
         notes.push(`NDI on · ${wantNdi.name}`);
         await refreshOutputs();
         continue;
       }
       const haveAlpha = Boolean(have.options?.alpha);
-      if (haveAlpha !== wantNdi.alpha) {
+      const haveBg = String(have.background || '') === 'colour';
+      if (haveAlpha !== wantNdi.alpha || !haveBg) {
         const updated = await postApi(
           '/api/output/update',
           {
             name: have.name,
-            output: {
-              kind: 'ndi',
-              name: wantNdi.name,
-              options: { ...(have.options || {}), alpha: wantNdi.alpha },
-              background: have.background || 'transparent',
-              background_colour: have.background_colour || '#00b140',
-            },
+            output: ndiBody,
           },
           apiOpts
         );

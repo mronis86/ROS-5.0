@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('kiosk', {
   getSystemHealth: () => ipcRenderer.invoke('kiosk:getSystemHealth'),
   startWebLinked: (payload) => ipcRenderer.invoke('kiosk:startWebLinked', payload),
   stopWebLinked: () => ipcRenderer.invoke('kiosk:stopWebLinked'),
+  getNdiNetwork: () => ipcRenderer.invoke('kiosk:getNdiNetwork'),
+  setNdiNetwork: (payload) => ipcRenderer.invoke('kiosk:setNdiNetwork', payload || {}),
   shutdownKiosk: (payload) => ipcRenderer.invoke('kiosk:shutdown', payload),
   setCameraMode: (payload) => ipcRenderer.invoke('kiosk:setCameraMode', payload),
   remoteEmbedOpen: (payload) => ipcRenderer.invoke('kiosk:remoteEmbedOpen', payload),

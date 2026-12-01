@@ -32,7 +32,7 @@ const outRoot = arg
 const unpacked = path.join(outRoot, 'win-unpacked');
 const startSrc = path.join(kioskRoot, 'launcher', 'START-PORTABLE.bat');
 const zipOut = path.join(outRoot, 'ROS-Offline-Kiosk-Portable.zip');
-const EXE_NAME = 'ROS Offline Kiosk V4.exe';
+const EXE_NAME = 'ROS Offline Kiosk V5.exe';
 
 if (!fs.existsSync(unpacked)) {
   console.error(`Missing ${unpacked} — run electron-builder --win dir first`);

@@ -345,14 +345,14 @@ export default function QaModPage() {
                     onClick={() => setShowQrDownload((v) => !v)}
                     className="w-full px-2.5 py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-slate-600"
                   >
-                    {showQrDownload ? 'Hide download options' : 'Download QR…'}
+                    {showQrDownload ? 'Hide download' : 'Download QR Code'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void rotate()}
                     className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-600 text-slate-300 hover:bg-slate-800"
                   >
-                    New QR / link
+                    New QR Code / Link
                   </button>
                 </div>
               </div>

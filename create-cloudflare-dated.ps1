@@ -134,6 +134,7 @@ $OptionalZips = @(
     'companion-module-runofshow-avplayout-full.zip',
     'companion-network-fix.zip',
     'offline-show.zip',
+    'offline-kiosk-v5.zip',
     'offline-kiosk-v4.zip',
     'offline-kiosk-v3.zip',
     'offline-kiosk-v2.zip',
@@ -174,8 +175,10 @@ $redirectLines = New-Object System.Collections.Generic.List[string]
 [void]$redirectLines.Add('/companion-module-runofshow-avplayout-full.zip  /companion-module-runofshow-avplayout-full.zip  200')
 [void]$redirectLines.Add('/companion-network-fix.zip                     /companion-network-fix.zip                     200')
 [void]$redirectLines.Add('/offline-show.zip                               /offline-show.zip                               200')
-[void]$redirectLines.Add('/offline-kiosk-v3.zip                           /offline-kiosk-v3.zip                           200')
-[void]$redirectLines.Add('/offline-kiosk-v2.zip                           /offline-kiosk-v3.zip                           302')
+[void]$redirectLines.Add('/offline-kiosk-v5.zip                           /offline-kiosk-v5.zip                           200')
+[void]$redirectLines.Add('/offline-kiosk-v4.zip                           /offline-kiosk-v5.zip                           302')
+[void]$redirectLines.Add('/offline-kiosk-v3.zip                           /offline-kiosk-v5.zip                           302')
+[void]$redirectLines.Add('/offline-kiosk-v2.zip                           /offline-kiosk-v5.zip                           302')
 [void]$redirectLines.Add('/ros-led-spout.zip                              /ros-led-spout.zip                              200')
 [void]$redirectLines.Add('/ros-osc-python-app.zip                         /ros-osc-python-app.zip                         200')
 [void]$redirectLines.Add('/electron-osc-app.zip                           /electron-osc-app.zip                           200')
