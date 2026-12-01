@@ -7,17 +7,52 @@ const https = require('https')
 const http = require('http')
 const { URL } = require('url')
 
+function parseHttpErrorBody(body) {
+	const text = String(body || '').trim()
+	if (!text) return { message: '', stopPolling: false, retryAfterSec: 0 }
+	try {
+		const parsed = JSON.parse(text)
+		return {
+			message: String(parsed?.message || parsed?.error || '').trim(),
+			stopPolling: parsed?.stopPolling === true,
+			retryAfterSec: Math.max(0, Number(parsed?.retryAfterSec) || 0),
+		}
+	} catch {
+		return { message: text.length < 200 ? text : '', stopPolling: false, retryAfterSec: 0 }
+	}
+}
+
+function httpStatusFromError(err) {
+	const direct = Number(err?.status || err?.statusCode || 0)
+	if (direct > 0) return direct
+	const msg = String(err?.message || err || '')
+	const m = msg.match(/\bHTTP\s+(\d{3})\b/i)
+	return m ? Number(m[1]) : 0
+}
+
+function isAuthStopPollingError(err) {
+	if (!err) return false
+	if (err.stopPolling === true) return true
+	const status = httpStatusFromError(err)
+	return status === 401 || status === 429
+}
+
 function describeFetchError(err, fullUrl, hasToken) {
 	const msg = String(err?.message || err || 'unknown')
 	const cause = err?.cause
 	const causeCode = cause?.code || err?.code || ''
 	const causeMsg = cause?.message ? String(cause.message) : ''
 	const blob = `${msg} ${causeMsg} ${causeCode}`.toLowerCase()
+	const status = httpStatusFromError(err)
 
-	if (/401|authentication required|unauthorized/.test(blob) || msg.includes('HTTP 401')) {
+	if (status === 401 || /401|authentication required|unauthorized/.test(blob) || msg.includes('HTTP 401')) {
 		return hasToken
 			? `HTTP 401 — API token rejected for ${fullUrl}`
 			: `HTTP 401 — set API Token (Admin → Integration API tokens) for ${fullUrl}`
+	}
+	if (status === 429 || /\b429\b|too many|rate.?limit|stopPolling/i.test(blob)) {
+		const hint = err?.apiMessage ? ` ${err.apiMessage}` : ''
+		return `HTTP 429 — API blocked this client (auth quarantine / rate limit).${hint} Pause sync, paste a fresh API token, then re-enable. URL: ${fullUrl}`
 	}
 	if (
 		/certificate|cert_|unable_to_verify|self.signed|ssl|tls|unabled_to_get_issuer|handshake/i.test(blob) ||
@@ -34,6 +69,16 @@ function describeFetchError(err, fullUrl, hasToken) {
 		return `${msg}${causeCode ? ` (${causeCode})` : ''} — cannot reach Railway (${fullUrl})`
 	}
 	return `${msg}${causeCode ? ` (${causeCode})` : ''} — ${fullUrl}`
+}
+
+function attachHttpErrorMeta(err, status, body) {
+	const parsed = parseHttpErrorBody(body)
+	err.status = status
+	err.statusCode = status
+	err.apiMessage = parsed.message
+	err.stopPolling = parsed.stopPolling || status === 401 || status === 429
+	err.retryAfterSec = parsed.retryAfterSec
+	return err
 }
 
 function looksLikeTlsFailure(err) {
@@ -170,10 +215,11 @@ async function rosApiFetch(fullUrl, options = {}, flags = {}) {
 			const res = await requestOnce(fullUrl, options, { insecure: true })
 			if (!res.ok) {
 				const body = await res.text().catch(() => '')
-				const err = new Error(
-					body && body.length < 200 ? `HTTP ${res.status}: ${body}` : `HTTP ${res.status}`
+				throw attachHttpErrorMeta(
+					new Error(body && body.length < 200 ? `HTTP ${res.status}: ${body}` : `HTTP ${res.status}`),
+					res.status,
+					body
 				)
-				throw err
 			}
 			const text = await res.text()
 			return text ? JSON.parse(text) : null
@@ -185,13 +231,22 @@ async function rosApiFetch(fullUrl, options = {}, flags = {}) {
 		})
 		if (!res.ok) {
 			const body = await res.text().catch(() => '')
-			throw new Error(body && body.length < 200 ? `HTTP ${res.status}: ${body}` : `HTTP ${res.status}`)
+			throw attachHttpErrorMeta(
+				new Error(body && body.length < 200 ? `HTTP ${res.status}: ${body}` : `HTTP ${res.status}`),
+				res.status,
+				body
+			)
 		}
 		const text = await res.text()
 		return text ? JSON.parse(text) : null
 	} catch (err) {
 		const wrapped = new Error(describeFetchError(err, fullUrl, hasToken))
 		wrapped.cause = err
+		wrapped.status = err?.status || httpStatusFromError(err)
+		wrapped.statusCode = wrapped.status
+		wrapped.stopPolling = err?.stopPolling === true || isAuthStopPollingError(err)
+		wrapped.retryAfterSec = Number(err?.retryAfterSec) || 0
+		wrapped.apiMessage = err?.apiMessage || ''
 		throw wrapped
 	}
 }
@@ -199,6 +254,8 @@ async function rosApiFetch(fullUrl, options = {}, flags = {}) {
 module.exports = {
 	describeFetchError,
 	looksLikeTlsFailure,
+	isAuthStopPollingError,
+	httpStatusFromError,
 	probeRailwayHealth,
 	rosApiFetch,
 }

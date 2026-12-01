@@ -389,6 +389,7 @@ export default function EventEngagementPage() {
   const showBoth = Boolean(data?.show_qa && data?.show_poll);
   const activeTab: TabId =
     showBoth ? tab : data?.show_poll ? 'poll' : data?.show_qa ? 'qa' : 'poll';
+  const activeSegmentName = String(data?.qa?.current_cue?.segment_name || '').trim();
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white flex flex-col">
@@ -397,9 +398,16 @@ export default function EventEngagementPage() {
           <p className="text-[11px] uppercase tracking-[0.2em] text-sky-300/80 font-semibold mb-2">
             Live engagement
           </p>
-          <h1 className="text-3xl font-bold tracking-tight mb-6">
-            {data?.title || 'Event'}
-          </h1>
+          <div className="mb-6">
+            <h1 className="text-3xl font-bold tracking-tight">
+              {data?.title || 'Event'}
+            </h1>
+            {activeSegmentName ? (
+              <p className="mt-1.5 text-base font-medium text-slate-300 leading-snug">
+                {activeSegmentName}
+              </p>
+            ) : null}
+          </div>
 
           {loading ? (
             <p className="text-slate-400">Loading…</p>

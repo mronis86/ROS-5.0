@@ -377,9 +377,18 @@ module.exports = function (self) {
 			name: 'Resume sync',
 			options: [],
 			callback: async () => {
+				if (self.clearAuthPollBlock) self.clearAuthPollBlock('resume sync action')
+				try {
+					if (self.saveConfig) {
+						self.saveConfig({ ...self.config, syncIntervalEnabled: true })
+					}
+				} catch (e) {
+					self.log('warn', 'Could not re-enable sync in config: ' + (e && e.message))
+				}
+				if (self.config) self.config.syncIntervalEnabled = true
 				if (self.startPolling) {
 					self.startPolling()
-					self.updateStatus(InstanceStatus.Ok)
+					if (!self._authPollBlocked) self.updateStatus(InstanceStatus.Ok)
 					self.updateActions()
 					self.updateFeedbacks()
 					self.updateVariableValues()

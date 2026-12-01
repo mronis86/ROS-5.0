@@ -16,6 +16,8 @@ type Props = {
   parentDurationSeconds: number;
   /** When reopening an existing flash/sub plan, seed the form from these values. */
   initialDraft?: Partial<QaPlanDraft> | null;
+  /** Opens Web Q&A mod tools (QR / audience / select). */
+  onOpenWebQa?: () => void;
   onClose: () => void;
   onConfirm: (result: QaPlanModalResult) => void;
 };
@@ -42,6 +44,7 @@ const QaPlanModal: React.FC<Props> = ({
   parentSegmentName,
   parentDurationSeconds,
   initialDraft = null,
+  onOpenWebQa,
   onClose,
   onConfirm,
 }) => {
@@ -222,7 +225,13 @@ const QaPlanModal: React.FC<Props> = ({
       aria-labelledby="qa-plan-title"
     >
       <button type="button" className="absolute inset-0 bg-black/70" aria-label="Close" onClick={onClose} />
-      <div className="relative flex w-full max-w-md max-h-[min(85vh,560px)] flex-col overflow-hidden rounded-2xl border border-amber-700/40 bg-slate-900 shadow-2xl">
+      <div
+        className={`relative flex w-full flex-col overflow-hidden rounded-2xl border border-amber-700/40 bg-slate-900 shadow-2xl ${
+          step === 1
+            ? 'max-w-3xl max-h-[min(92vh,760px)]'
+            : 'max-w-lg max-h-[min(90vh,640px)]'
+        }`}
+      >
         <div className="shrink-0 border-b border-slate-700 px-5 py-3">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-300">Q&A</p>
@@ -246,35 +255,74 @@ const QaPlanModal: React.FC<Props> = ({
               <p className="text-sm text-slate-300 leading-relaxed">
                 Would you like to set a Q&A timer to remind the moderator, or skip and still mark this cue as Q&A?
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setIntent('timer');
-                  setError(null);
-                  setStep(2);
-                }}
-                className="w-full rounded-xl border border-amber-600/50 bg-amber-950/35 px-4 py-3.5 text-left hover:border-amber-500 hover:bg-amber-950/55 transition-colors"
-              >
-                <span className="block text-sm font-semibold text-white">Set a Q&A timer</span>
-                <span className="mt-0.5 block text-xs text-slate-400">
-                  Reminds the moderator when Q&A should start.
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIntent('marker');
-                  confirmMarker();
-                }}
-                className="w-full rounded-xl border border-slate-600 bg-slate-950/60 px-4 py-3.5 text-left hover:border-slate-500 hover:bg-slate-950 transition-colors"
-              >
-                <span className="block text-sm font-semibold text-white">
-                  Skip timer — still mark as Q&A
-                </span>
-                <span className="mt-0.5 block text-xs text-slate-400">
-                  Checks the Q&A box only. No timer row, no flash.
-                </span>
-              </button>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIntent('timer');
+                    setError(null);
+                    setStep(2);
+                  }}
+                  className="w-full rounded-xl border border-amber-600/50 bg-amber-950/35 px-4 py-3.5 text-left hover:border-amber-500 hover:bg-amber-950/55 transition-colors"
+                >
+                  <span className="block text-sm font-semibold text-white">Set a Q&A timer</span>
+                  <span className="mt-0.5 block text-xs text-slate-400">
+                    Reminds the moderator when Q&A should start.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIntent('marker');
+                    confirmMarker();
+                  }}
+                  className="w-full rounded-xl border border-slate-600 bg-slate-950/60 px-4 py-3.5 text-left hover:border-slate-500 hover:bg-slate-950 transition-colors"
+                >
+                  <span className="block text-sm font-semibold text-white">
+                    Skip timer — still mark as Q&A
+                  </span>
+                  <span className="mt-0.5 block text-xs text-slate-400">
+                    Checks the Q&A box only. No timer row, no flash.
+                  </span>
+                </button>
+              </div>
+
+              <div className="-mx-5 mt-1 border-y border-fuchsia-500/30 bg-slate-950 sm:mx-0 sm:rounded-xl sm:border">
+                <div className="relative">
+                  <img
+                    src="/images/web-qa-encourage-ref.png?v=3"
+                    alt="Web Q&A Management with audience phone showing Live engagement Q&A and Poll"
+                    className="block h-auto w-full"
+                    width={860}
+                    height={280}
+                    loading="lazy"
+                  />
+                  <span className="absolute left-3 top-2 rounded-full border border-fuchsia-400/40 bg-fuchsia-950/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-fuchsia-200">
+                    Also try
+                  </span>
+                </div>
+                <div className="flex flex-col gap-2 border-t border-slate-800 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white leading-snug">
+                      Live Web Q&A + Polls — phones in, you pick what goes live
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-400 leading-relaxed">
+                      Separate from this cue timer: QR for the room, then Active / Select / Reader (and open polls).
+                    </p>
+                  </div>
+                  {onOpenWebQa ? (
+                    <button
+                      type="button"
+                      onClick={onOpenWebQa}
+                      className="shrink-0 rounded-lg bg-fuchsia-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-fuchsia-600 transition-colors"
+                    >
+                      Open Web Q&A
+                    </button>
+                  ) : (
+                    <p className="shrink-0 text-[11px] font-medium text-fuchsia-200/80">Menu → Web Q&A</p>
+                  )}
+                </div>
+              </div>
             </>
           ) : null}
 

@@ -1888,8 +1888,10 @@ const RunOfShowPage: React.FC = () => {
   /** When each cue actually started running (item id → epoch ms) — "ran" under Start. */
   const [cueActualStarts, setCueActualStarts] = useState<Record<number, number>>({});
   const persistedActualStartsRef = useRef<Record<number, number>>({});
+  /** In-Show only — rehearsal timer practice must not write "ran" / pollute show tracking. */
   const noteCueActualStart = useCallback((timer: any) => {
     if (!timer) return;
+    if (showModeRef.current !== 'in-show') return;
     const id = parseInt(String(timer.item_id ?? timer.itemId ?? timer.timerId ?? ''), 10);
     const startedRaw = timer.started_at || timer.timer_started_at || timer.startedAt;
     if (startedRaw == null || (typeof startedRaw === 'string' && startedRaw.startsWith('2099'))) return;
@@ -1913,11 +1915,14 @@ const RunOfShowPage: React.FC = () => {
   useEffect(() => { originalDurationsSetForEventRef.current = null; }, [event?.id]);
   // Reset duration "was" capture when leaving in-show or unchecking track.
   // Rehearsal baseline is kept across brief Rehearsal flips.
+  // Drop local "ran" labels immediately when leaving In-Show (server clears on mode save).
   useEffect(() => {
     if (showMode !== 'in-show') {
       originalDurationsSetForEventRef.current = null;
       setOriginalDurations({});
       setLockedStartTimes({});
+      setCueActualStarts({});
+      persistedActualStartsRef.current = {};
     } else if (!trackWasDurations) {
       originalDurationsSetForEventRef.current = null;
     }
@@ -11044,29 +11049,43 @@ const RunOfShowPage: React.FC = () => {
           setSessionShowStartOvertime(0);
         }
         
-        // Load overtime minutes from dedicated table (like completed_cues)
-        const overtimeData = await DatabaseService.getOvertimeMinutes(event.id);
-        setOvertimeMinutes(overtimeData);
-        console.log('✅ Loaded overtime minutes from dedicated table:', overtimeData);
-        const loadedActualStarts = await DatabaseService.getCueActualStarts(event.id);
-        setCueActualStarts((prev) => ({ ...prev, ...(loadedActualStarts || {}) }));
-        
-        // SECOND: Load show start overtime from separate table (if it exists)
-        const showStartOvertimeData = await DatabaseService.getShowStartOvertime(event.id);
-        if (showStartOvertimeData) {
-          // Parse the data structure correctly
-          const overtimeMinutes = (showStartOvertimeData as any).show_start_overtime ?? (showStartOvertimeData as any).overtimeMinutes ?? 0;
-          const itemId = (showStartOvertimeData as any).item_id ?? (showStartOvertimeData as any).itemId ?? null;
-          
-          setShowStartOvertime(overtimeMinutes);
-          console.log('✅ Loaded show start overtime:', showStartOvertimeData);
-          console.log('⭐ Show start overtime restored:', {
-            itemId: itemId,
-            showStartOvertime: overtimeMinutes
-          });
+        // In-Show tracking only — rehearsal must not hydrate ran / OT from leftover rows.
+        if (showModeRef.current === 'in-show') {
+          const overtimeData = await DatabaseService.getOvertimeMinutes(event.id);
+          setOvertimeMinutes(overtimeData);
+          console.log('✅ Loaded overtime minutes from dedicated table:', overtimeData);
+          const loadedActualStarts = await DatabaseService.getCueActualStarts(event.id);
+          setCueActualStarts((prev) => ({ ...prev, ...(loadedActualStarts || {}) }));
+
+          // SECOND: Load show start overtime from separate table (if it exists)
+          const showStartOvertimeData = await DatabaseService.getShowStartOvertime(event.id);
+          if (showStartOvertimeData) {
+            // Parse the data structure correctly
+            const overtimeMinutes =
+              (showStartOvertimeData as any).show_start_overtime ??
+              (showStartOvertimeData as any).overtimeMinutes ??
+              0;
+            const itemId =
+              (showStartOvertimeData as any).item_id ??
+              (showStartOvertimeData as any).itemId ??
+              null;
+
+            setShowStartOvertime(overtimeMinutes);
+            console.log('✅ Loaded show start overtime:', showStartOvertimeData);
+            console.log('⭐ Show start overtime restored:', {
+              itemId: itemId,
+              showStartOvertime: overtimeMinutes,
+            });
+          } else {
+            console.log('⭐ No show start overtime found in database');
+            setShowStartOvertime(0); // Reset to 0 if no data
+          }
         } else {
-          console.log('⭐ No show start overtime found in database');
-          setShowStartOvertime(0); // Reset to 0 if no data
+          setOvertimeMinutes({});
+          setCueActualStarts({});
+          persistedActualStartsRef.current = {};
+          setShowStartOvertime(0);
+          console.log('⏱️ Rehearsal mode — skipped loading ran / overtime tracking');
         }
         
         // CRITICAL: Combine show start overtime with duration overtime for total calculation
@@ -12154,22 +12173,36 @@ const RunOfShowPage: React.FC = () => {
           try {
             console.log('🔄 Initial sync: Reloading overtime data on page return...');
             
-            // Load regular overtime minutes from dedicated table (same as initial load)
-            const overtimeData = await DatabaseService.getOvertimeMinutes(event.id);
-            setOvertimeMinutes(overtimeData);
-            console.log('✅ Initial sync: Overtime minutes reloaded on page return:', overtimeData);
-            const loadedActualStarts = await DatabaseService.getCueActualStarts(event.id);
-            setCueActualStarts((prev) => ({ ...prev, ...(loadedActualStarts || {}) }));
-            
-            // Load START cue overtime from separate table (same as initial load)
-            const showStartOvertimeData = await DatabaseService.getShowStartOvertime(event.id);
-            if (showStartOvertimeData) {
-              const overtimeMinutes = (showStartOvertimeData as any).show_start_overtime ?? (showStartOvertimeData as any).overtimeMinutes ?? 0;
-              setShowStartOvertime(overtimeMinutes);
-              console.log('✅ Initial sync: Show start overtime reloaded on page return:', overtimeMinutes);
+            if (showModeRef.current === 'in-show') {
+              // Load regular overtime minutes from dedicated table (same as initial load)
+              const overtimeData = await DatabaseService.getOvertimeMinutes(event.id);
+              setOvertimeMinutes(overtimeData);
+              console.log('✅ Initial sync: Overtime minutes reloaded on page return:', overtimeData);
+              const loadedActualStarts = await DatabaseService.getCueActualStarts(event.id);
+              setCueActualStarts((prev) => ({ ...prev, ...(loadedActualStarts || {}) }));
+
+              // Load START cue overtime from separate table (same as initial load)
+              const showStartOvertimeData = await DatabaseService.getShowStartOvertime(event.id);
+              if (showStartOvertimeData) {
+                const overtimeMinutes =
+                  (showStartOvertimeData as any).show_start_overtime ??
+                  (showStartOvertimeData as any).overtimeMinutes ??
+                  0;
+                setShowStartOvertime(overtimeMinutes);
+                console.log(
+                  '✅ Initial sync: Show start overtime reloaded on page return:',
+                  overtimeMinutes
+                );
+              } else {
+                setShowStartOvertime(0);
+                console.log('✅ Initial sync: No show start overtime found on page return');
+              }
             } else {
+              setOvertimeMinutes({});
+              setCueActualStarts({});
+              persistedActualStartsRef.current = {};
               setShowStartOvertime(0);
-              console.log('✅ Initial sync: No show start overtime found on page return');
+              console.log('⏱️ Initial sync: Rehearsal — skipped ran / overtime reload');
             }
           } catch (overtimeError) {
             console.error('❌ Initial sync: Error reloading overtime data on page return:', overtimeError);
@@ -12264,7 +12297,16 @@ const RunOfShowPage: React.FC = () => {
         liveStartProjection?: boolean;
       }) => {
         if (data.event_id === event?.id) {
-          if (data.showMode === 'rehearsal' || data.showMode === 'in-show') setShowMode(data.showMode);
+          if (data.showMode === 'rehearsal' || data.showMode === 'in-show') {
+            setShowMode(data.showMode);
+            if (data.showMode === 'rehearsal') {
+              setCueActualStarts({});
+              persistedActualStartsRef.current = {};
+              setOvertimeMinutes({});
+              setShowStartOvertime(0);
+              disarmLiveStartProjection();
+            }
+          }
           if (typeof data.trackWasDurations === 'boolean') setTrackWasDurations(data.trackWasDurations);
           if (typeof data.showCompletedHighlight === 'boolean') {
             setShowCompletedHighlight(data.showCompletedHighlight);
@@ -16746,11 +16788,20 @@ const RunOfShowPage: React.FC = () => {
               showMode: 'rehearsal',
               clearLockedStartTimes: true,
             });
+            // Belt-and-suspenders with server clearShowTrackingState on mode save.
+            await DatabaseService.clearCueActualStarts(event.id);
+            await DatabaseService.clearOvertimeMinutes(event.id);
+            await DatabaseService.clearShowStartOvertime(event.id);
             setShowMode('rehearsal');
             setLockedStartTimes({});
+            setCueActualStarts({});
+            persistedActualStartsRef.current = {};
+            setOvertimeMinutes({});
+            setShowStartOvertime(0);
+            disarmLiveStartProjection();
             logChange(
               'SHOW_MODE_CHANGE',
-              'Switched back to Rehearsal — overtime tracking paused (baseline kept; start-time lock cleared)',
+              'Switched back to Rehearsal — ran times / overtime cleared (baseline kept; start-time lock cleared)',
               {
                 fieldName: 'showMode',
                 oldValue: 'in-show',
@@ -16761,7 +16812,7 @@ const RunOfShowPage: React.FC = () => {
           })();
         }}
         title="Switch back to Rehearsal mode?"
-        message="Overtime will no longer be tracked and the Start column will show scheduled times only. Locked start times (WAS) will be cleared. Your rehearsal baseline is kept for Show vs rehearsal. Continue?"
+        message="Overtime and “ran” start times will be cleared. The Start column will show scheduled times only. Locked start times (WAS) will be cleared. Your rehearsal baseline is kept for Show vs rehearsal. Continue?"
         confirmLabel="Switch to Rehearsal"
         cancelLabel="Stay In-Show"
         confirmClassName="bg-amber-600 hover:bg-amber-500"
@@ -24172,6 +24223,10 @@ const RunOfShowPage: React.FC = () => {
             parentSegmentName={parent.segmentName || 'cue'}
             parentDurationSeconds={qaParentDurationSeconds(parent)}
             initialDraft={flashInitial}
+            onOpenWebQa={() => {
+              const qaModUrl = `/qa-mod?eventId=${event?.id || ''}&eventName=${encodeURIComponent(event?.name || '')}`;
+              window.open(qaModUrl, '_blank');
+            }}
             onClose={() => {
               setQaPlanModalParentId(null);
               modalLockRowIdRef.current = null;

@@ -4,7 +4,13 @@ const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
 const path = require('path')
-const { rosApiFetch, probeRailwayHealth, looksLikeTlsFailure } = require('./tlsFetch')
+const {
+	rosApiFetch,
+	probeRailwayHealth,
+	looksLikeTlsFailure,
+	isAuthStopPollingError,
+	httpStatusFromError,
+} = require('./tlsFetch')
 const {
 	normalizeDsmLayoutMode,
 	normalizeDsmStillMode,
@@ -49,6 +55,10 @@ class RunOfShowInstance extends InstanceBase {
 		this._healthOk = false
 		this._healthRevision = ''
 		this._healthError = ''
+		/** Stop sync loop after 401/429 so we do not hammer Railway quarantine. */
+		this._authPollBlocked = false
+		this._authPollBlockedReason = ''
+		this._lastEventsFetchAt = 0
 	}
 
 	async init(config) {
@@ -57,17 +67,17 @@ class RunOfShowInstance extends InstanceBase {
 		this.updateStatus(InstanceStatus.Connecting)
 		this.log('info', `Run of Show Companion module v${MODULE_VERSION}`)
 		await this.probeAndPrepareRailway()
-		await this.fetchData()
+		await this.fetchData({ forceEvents: true })
 		this.updateActions()
 		this.updateFeedbacks()
 		this.updatePresets()
 		this.updateVariableDefinitions()
 		this.updateVariableValues()
 		this.checkAllFeedbacks()
-		if (this.getSyncIntervalEnabled()) this.startPolling()
+		if (this.getSyncIntervalEnabled() && !this._authPollBlocked) this.startPolling()
 		this.startTimerTick()
 		this.startDsmCueLoadWatch()
-		this.updateStatus(InstanceStatus.Ok)
+		if (!this._authPollBlocked) this.updateStatus(InstanceStatus.Ok)
 	}
 
 	async destroy() {
@@ -78,14 +88,19 @@ class RunOfShowInstance extends InstanceBase {
 	}
 
 	async configUpdated(config) {
+		const prevToken = String(this.config?.apiToken || '').trim()
 		this.config = config
 		this.refreshStartedAt = Date.now()
 		this._dsmWatchPrev = null
 		this._sessionInsecureTls = false
+		const nextToken = String(config?.apiToken || '').trim()
+		if (nextToken !== prevToken || this.getSyncIntervalEnabled()) {
+			this.clearAuthPollBlock('config updated')
+		}
 		this.updateStatus(InstanceStatus.Connecting)
 		await this.probeAndPrepareRailway()
-		await this.fetchData()
-		if (this.getSyncIntervalEnabled()) this.startPolling()
+		await this.fetchData({ forceEvents: true })
+		if (this.getSyncIntervalEnabled() && !this._authPollBlocked) this.startPolling()
 		else if (this.pollInterval) {
 			clearInterval(this.pollInterval)
 			this.pollInterval = null
@@ -98,7 +113,7 @@ class RunOfShowInstance extends InstanceBase {
 		this.checkAllFeedbacks()
 		this.startTimerTick()
 		this.startDsmCueLoadWatch()
-		this.updateStatus(InstanceStatus.Ok)
+		if (!this._authPollBlocked) this.updateStatus(InstanceStatus.Ok)
 	}
 
 	/**
@@ -204,10 +219,69 @@ class RunOfShowInstance extends InstanceBase {
 		}
 	}
 
-	async fetchEvents() {
-		const data = await this.fetch('/api/calendar-events')
-		this.events = Array.isArray(data) ? data : []
-		return this.events
+	clearAuthPollBlock(reason = '') {
+		if (!this._authPollBlocked) return
+		this._authPollBlocked = false
+		this._authPollBlockedReason = ''
+		this.syncPausedByTimer = false
+		if (reason) this.log('info', `API sync unblocked (${reason})`)
+	}
+
+	/**
+	 * Stop the sync interval after auth failure / Railway quarantine.
+	 * Keeps schedule/timer state; operator must fix token or re-enable sync.
+	 */
+	pauseSyncForAuth(err) {
+		const status = httpStatusFromError(err)
+		const reason =
+			err?.apiMessage ||
+			err?.message ||
+			(status === 429
+				? 'HTTP 429 — API temporarily blocked this client'
+				: 'HTTP 401 — API token missing or rejected')
+		this._authPollBlocked = true
+		this._authPollBlockedReason = reason
+		if (this.pollInterval) {
+			clearInterval(this.pollInterval)
+			this.pollInterval = null
+		}
+		if (this.autoDisableTimeout) {
+			clearTimeout(this.autoDisableTimeout)
+			this.autoDisableTimeout = null
+		}
+		this.syncPausedByTimer = true
+		this.updateStatus(InstanceStatus.ConnectionFailure, reason.slice(0, 200))
+		this.log(
+			'error',
+			`Paused Companion sync after auth/rate-limit (${status || 'n/a'}). ` +
+				`Fix API Token (Admin → Integration API tokens), then save config or turn sync back on. ${reason}`
+		)
+		this.updateVariableValues()
+		try {
+			if (this.getSyncIntervalEnabled()) {
+				this.saveConfig({ ...this.config, syncIntervalEnabled: false })
+			}
+		} catch (e) {
+			this.log('warn', 'Could not disable sync in config: ' + (e && e.message))
+		}
+	}
+
+	async fetchEvents({ required = false } = {}) {
+		try {
+			const data = await this.fetch('/api/calendar-events')
+			this.events = Array.isArray(data) ? data : []
+			this._lastEventsFetchAt = Date.now()
+			return this.events
+		} catch (err) {
+			if (isAuthStopPollingError(err)) {
+				this.pauseSyncForAuth(err)
+				if (required) throw err
+				return this.events
+			}
+			this.log('warn', `calendar-events unavailable (${err.message}) — keeping previous event list`)
+			if (required) throw err
+			return this.events
+		}
 	}
 
 	async fetchRunOfShow(eventId, day = 1) {
@@ -508,7 +582,8 @@ class RunOfShowInstance extends InstanceBase {
 		return this.activeTimer
 	}
 
-	async fetchData() {
+	async fetchData({ forceEvents = false } = {}) {
+		if (this._authPollBlocked) return
 		const eventId = this.config?.eventId
 		if (!eventId) {
 			this.events = []
@@ -518,11 +593,26 @@ class RunOfShowInstance extends InstanceBase {
 			return
 		}
 		try {
-			await this.fetchEvents()
+			// Event list is for dropdowns — do not hit /api/calendar-events every sync tick.
+			const eventsStaleMs = 5 * 60 * 1000
+			const needEvents =
+				forceEvents ||
+				!Array.isArray(this.events) ||
+				this.events.length === 0 ||
+				!this._lastEventsFetchAt ||
+				Date.now() - this._lastEventsFetchAt > eventsStaleMs
+			if (needEvents) {
+				await this.fetchEvents({ required: false })
+				if (this._authPollBlocked) return
+			}
 			await this.fetchRunOfShow(eventId, this.config?.day || 1)
 			await this.fetchActiveTimer(eventId)
 			this.maybePublishDsmFromActiveTimer()
 		} catch (err) {
+			if (isAuthStopPollingError(err)) {
+				this.pauseSyncForAuth(err)
+				return
+			}
 			this.log('error', `Failed to fetch data: ${err.message}`)
 		}
 	}
@@ -544,6 +634,10 @@ class RunOfShowInstance extends InstanceBase {
 		if (this.autoDisableTimeout) clearTimeout(this.autoDisableTimeout)
 		this.pollInterval = null
 		this.autoDisableTimeout = null
+		if (this._authPollBlocked) {
+			this.log('warn', `Not starting sync — still blocked: ${this._authPollBlockedReason || 'fix API token'}`)
+			return
+		}
 		this.syncPausedByTimer = false
 		if (!this.getSyncIntervalEnabled()) return
 		this.refreshStartedAt = Date.now()
@@ -573,8 +667,9 @@ class RunOfShowInstance extends InstanceBase {
 		const ms = seconds * 1000
 		const self = this
 		this.pollInterval = setInterval(function tick() {
-			if (!self.config?.eventId) return
+			if (!self.config?.eventId || self._authPollBlocked) return
 			self.fetchData().then(() => {
+				if (self._authPollBlocked) return
 				self.updateActions()
 				self.updateFeedbacks()
 				self.updatePresets()

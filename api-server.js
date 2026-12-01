@@ -664,36 +664,69 @@ async function resolveCueDurationSeconds(eventId, itemId, fallback) {
 
 /** Last recorded running started_at per `${eventId}:${itemId}` — skips duplicate writes on ticks. */
 const cueActualStartCache = new Map();
+/** eventId → 'rehearsal' | 'in-show' — avoids a settings read on every timer tick. */
+const eventShowModeCache = new Map();
 
-/** Remember when a cue actually ran (any start path: web, Companion, OSC, media sync). */
-function recordCueActualStart(eventId, row) {
-  try {
-    if (!pool || !eventId || !row) return;
-    const running =
-      row.timer_state === 'running' || (row.is_running === true && row.is_active !== false);
-    if (!running) return;
-    const itemId = parseInt(row.item_id, 10);
-    if (!Number.isFinite(itemId)) return;
-    const ms = new Date(row.started_at).getTime();
-    if (!Number.isFinite(ms) || new Date(ms).getUTCFullYear() >= 2090) return;
-    const key = `${eventId}:${itemId}`;
-    if (cueActualStartCache.get(key) === ms) return;
-    cueActualStartCache.set(key, ms);
-    pool
-      .query(
-        `INSERT INTO public.cue_actual_starts (event_id, item_id, started_at, updated_at)
-         VALUES ($1, $2, $3, NOW())
-         ON CONFLICT (event_id, item_id)
-         DO UPDATE SET started_at = EXCLUDED.started_at, updated_at = NOW()`,
-        [String(eventId), itemId, new Date(ms).toISOString()]
-      )
-      .catch((err) => {
-        cueActualStartCache.delete(key);
-        console.warn('⚠️ cue_actual_starts write skipped:', err.message || err);
-      });
-  } catch (err) {
-    console.warn('⚠️ recordCueActualStart failed:', err.message || err);
+function setEventShowModeCache(eventId, mode) {
+  if (!eventId) return;
+  if (mode === 'in-show' || mode === 'rehearsal') {
+    eventShowModeCache.set(String(eventId), mode);
   }
+}
+
+async function getEventShowMode(eventId) {
+  if (!eventId || !pool) return 'rehearsal';
+  const key = String(eventId);
+  if (eventShowModeCache.has(key)) return eventShowModeCache.get(key);
+  try {
+    const result = await pool.query(
+      `SELECT settings->>'show_mode' AS show_mode FROM run_of_show_data WHERE event_id = $1`,
+      [key]
+    );
+    const mode = result.rows[0]?.show_mode === 'in-show' ? 'in-show' : 'rehearsal';
+    eventShowModeCache.set(key, mode);
+    return mode;
+  } catch (err) {
+    console.warn('⚠️ getEventShowMode failed:', err.message || err);
+    return 'rehearsal';
+  }
+}
+
+/**
+ * Remember when a cue actually ran (web, Companion, OSC, media sync).
+ * In-Show only — rehearsal timer practice must not write "ran" under Start.
+ */
+function recordCueActualStart(eventId, row) {
+  void (async () => {
+    try {
+      if (!pool || !eventId || !row) return;
+      if ((await getEventShowMode(eventId)) !== 'in-show') return;
+      const running =
+        row.timer_state === 'running' || (row.is_running === true && row.is_active !== false);
+      if (!running) return;
+      const itemId = parseInt(row.item_id, 10);
+      if (!Number.isFinite(itemId)) return;
+      const ms = new Date(row.started_at).getTime();
+      if (!Number.isFinite(ms) || new Date(ms).getUTCFullYear() >= 2090) return;
+      const key = `${eventId}:${itemId}`;
+      if (cueActualStartCache.get(key) === ms) return;
+      cueActualStartCache.set(key, ms);
+      pool
+        .query(
+          `INSERT INTO public.cue_actual_starts (event_id, item_id, started_at, updated_at)
+           VALUES ($1, $2, $3, NOW())
+           ON CONFLICT (event_id, item_id)
+           DO UPDATE SET started_at = EXCLUDED.started_at, updated_at = NOW()`,
+          [String(eventId), itemId, new Date(ms).toISOString()]
+        )
+        .catch((err) => {
+          cueActualStartCache.delete(key);
+          console.warn('⚠️ cue_actual_starts write skipped:', err.message || err);
+        });
+    } catch (err) {
+      console.warn('⚠️ recordCueActualStart failed:', err.message || err);
+    }
+  })();
 }
 
 async function clearCueActualStarts(eventId) {
@@ -705,6 +738,23 @@ async function clearCueActualStarts(eventId) {
     await pool.query('DELETE FROM public.cue_actual_starts WHERE event_id = $1', [String(eventId)]);
   } catch (err) {
     console.warn('⚠️ cue_actual_starts clear skipped:', err.message || err);
+  }
+}
+
+/** Drop In-Show tracking rows when leaving live mode (or starting a fresh In-Show). */
+async function clearShowTrackingState(eventId) {
+  if (!eventId || !pool) return;
+  await clearCueActualStarts(eventId);
+  try {
+    await pool.query('DELETE FROM overtime_minutes WHERE event_id = $1', [String(eventId)]);
+  } catch (err) {
+    console.warn('⚠️ overtime_minutes clear skipped:', err.message || err);
+  }
+  try {
+    await pool.query('DELETE FROM show_start_overtime WHERE event_id = $1', [String(eventId)]);
+  } catch (err) {
+    // Table may use a different name in older DBs — non-fatal.
+    console.warn('⚠️ show_start_overtime clear skipped:', err.message || err);
   }
 }
 
@@ -5275,6 +5325,19 @@ app.patch('/api/show-mode/:eventId', async (req, res) => {
     const currentShowMode = (settings.show_mode === 'in-show' || settings.show_mode === 'rehearsal')
       ? settings.show_mode
       : 'rehearsal';
+    // Keep tick-path cache aligned; leaving In-Show drops ran / OT so rehearsal stays clean.
+    if (showMode === 'rehearsal' || showMode === 'in-show') {
+      setEventShowModeCache(eventId, currentShowMode);
+    }
+    if (showMode === 'rehearsal') {
+      await clearShowTrackingState(eventId);
+      broadcastUpdate(eventId, 'overtimeUpdate', { event_id: eventId, cleared: true });
+      broadcastUpdate(eventId, 'showStartOvertimeUpdate', {
+        event_id: eventId,
+        showStartOvertime: 0,
+        cleared: true,
+      });
+    }
     const currentTrackWasDurations = settings.track_was_durations === true;
     const currentShowCompletedHighlight = settings.show_completed_highlight !== false;
     const currentBaseline =
@@ -9685,11 +9748,17 @@ app.put('/api/active-timers/stop', async (req, res) => {
       [event_id, item_id, user_id, user_name, user_role]
     );
     
-    // Calculate and save overtime if timer was running (skip EndShow — those stop at 00:00).
+    // Calculate and save overtime if timer was running (In-Show only; skip EndShow — those stop at 00:00).
     if (timerBeforeStop.rows.length > 0 && timerBeforeStop.rows[0].is_running) {
       const timer = timerBeforeStop.rows[0];
       const endShowType = await getScheduleItemProgramType(event_id, item_id);
-      if (!isEndShowProgramType(endShowType)) {
+      if (isEndShowProgramType(endShowType)) {
+        console.log(`🛑 Server: EndShow stop for item ${item_id} — skipping overtime save`);
+      } else if ((await getEventShowMode(event_id)) !== 'in-show') {
+        console.log(
+          `⏱️ Server: Rehearsal mode — skipping overtime save for item ${item_id}`
+        );
+      } else {
         const startedAt = new Date(timer.started_at);
         const stoppedAt = new Date();
         const actualSeconds = Math.floor((stoppedAt - startedAt) / 1000);
@@ -9719,8 +9788,6 @@ app.put('/api/active-timers/stop', async (req, res) => {
 
           console.log(`✅ Server: Overtime saved and broadcasted: ${overtimeMinutes} minutes`);
         }
-      } else {
-        console.log(`🛑 Server: EndShow stop for item ${item_id} — skipping overtime save`);
       }
     }
 
@@ -10532,6 +10599,11 @@ app.post('/api/overtime-minutes', async (req, res) => {
     if (!event_id || !item_id || typeof overtime_minutes !== 'number') {
       return res.status(400).json({ error: 'event_id, item_id, and overtime_minutes are required' });
     }
+
+    if ((await getEventShowMode(event_id)) !== 'in-show') {
+      console.log(`⏱️ Rehearsal mode — rejecting overtime save for item ${item_id}`);
+      return res.json({ success: false, skipped: true, reason: 'rehearsal' });
+    }
     
     console.log(`⏰ Saving overtime minutes: Event ${event_id}, Item ${item_id}, Overtime: ${overtime_minutes} minutes`);
     
@@ -10681,6 +10753,11 @@ app.post('/api/show-start-overtime', async (req, res) => {
     
     if (!event_id || !item_id || typeof show_start_overtime !== 'number') {
       return res.status(400).json({ error: 'event_id, item_id, and show_start_overtime are required' });
+    }
+
+    if ((await getEventShowMode(event_id)) !== 'in-show') {
+      console.log(`⏱️ Rehearsal mode — rejecting show-start overtime save for item ${item_id}`);
+      return res.json({ success: false, skipped: true, reason: 'rehearsal' });
     }
     
     console.log(`⭐ Saving show start overtime: Event ${event_id}, Item ${item_id}, Overtime: ${show_start_overtime} minutes`);

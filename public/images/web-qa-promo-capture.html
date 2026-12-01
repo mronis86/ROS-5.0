@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Web Q&A promo capture</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    html, body { margin: 0; padding: 0; background: #020617; width: 860px; height: 280px; overflow: hidden; }
+    #capture { width: 860px; height: 280px; }
+  </style>
+</head>
+<body>
+  <div id="capture" class="bg-slate-950 text-white flex items-stretch gap-2 px-2 py-2 box-border">
+    <div class="min-w-0 flex-[1.05] rounded-xl border border-slate-700 bg-slate-900/95 overflow-hidden flex flex-col">
+      <div class="border-b border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <p class="text-[9px] uppercase tracking-wide text-fuchsia-300/90 font-semibold">Web Q&A Management</p>
+          <p class="text-sm font-bold truncate leading-tight">Sample Event</p>
+        </div>
+        <span class="shrink-0 px-1.5 py-0.5 rounded text-[8px] font-bold uppercase border border-emerald-500/40 text-emerald-300">Q&A open</span>
+      </div>
+      <div class="flex-1 grid grid-cols-[132px_1fr] gap-2 p-2 min-h-0">
+        <div class="space-y-1.5 min-w-0">
+          <div class="rounded-lg border border-slate-700 bg-slate-950/70 p-1.5">
+            <p class="text-[8px] font-semibold text-slate-400 mb-1">Audience QR</p>
+            <div class="rounded bg-white p-0.5 w-fit">
+              <svg width="64" height="64" viewBox="0 0 29 29" shape-rendering="crispEdges">
+                <rect width="29" height="29" fill="#fff"/>
+                <g fill="#111">
+                  <rect x="2" y="2" width="7" height="7"/><rect x="3" y="3" width="5" height="5" fill="#fff"/><rect x="4" y="4" width="3" height="3"/>
+                  <rect x="20" y="2" width="7" height="7"/><rect x="21" y="3" width="5" height="5" fill="#fff"/><rect x="22" y="4" width="3" height="3"/>
+                  <rect x="2" y="20" width="7" height="7"/><rect x="3" y="21" width="5" height="5" fill="#fff"/><rect x="4" y="22" width="3" height="3"/>
+                  <rect x="11" y="3" width="2" height="2"/><rect x="14" y="2" width="2" height="2"/><rect x="10" y="10" width="2" height="2"/>
+                  <rect x="13" y="11" width="2" height="2"/><rect x="16" y="10" width="2" height="2"/><rect x="15" y="15" width="2" height="2"/>
+                  <rect x="18" y="13" width="2" height="2"/><rect x="20" y="11" width="2" height="2"/><rect x="23" y="14" width="2" height="2"/>
+                </g>
+              </svg>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="rounded-md bg-amber-700 px-2 py-1 text-center text-[9px] font-semibold">Active Q&A</div>
+            <div class="rounded-md bg-fuchsia-700 px-2 py-1 text-center text-[9px] font-semibold">Select</div>
+            <div class="rounded-md bg-sky-600 px-2 py-1 text-center text-[9px] font-semibold">Reader</div>
+          </div>
+        </div>
+        <div class="min-w-0 rounded-lg border border-slate-700 bg-slate-950/60 p-1.5 flex flex-col">
+          <p class="text-[8px] uppercase tracking-wide text-fuchsia-300 font-semibold">Current cue · CUE 12</p>
+          <div class="mt-1 grid grid-cols-3 gap-1">
+            <div class="rounded border border-slate-700 px-1 py-0.5">
+              <p class="text-[7px] uppercase text-slate-500">Pending</p>
+              <p class="text-sm font-bold text-amber-300 leading-none">7</p>
+            </div>
+            <div class="rounded border border-slate-700 px-1 py-0.5">
+              <p class="text-[7px] uppercase text-slate-500">Selected</p>
+              <p class="text-sm font-bold text-fuchsia-300 leading-none">3</p>
+            </div>
+            <div class="rounded border border-slate-700 px-1 py-0.5">
+              <p class="text-[7px] uppercase text-slate-500">Asked</p>
+              <p class="text-sm font-bold text-sky-300 leading-none">12</p>
+            </div>
+          </div>
+          <div class="mt-1.5 flex-1 rounded border border-slate-700 divide-y divide-slate-800 text-[10px] text-slate-200">
+            <div class="px-1.5 py-1 truncate">How do you measure success after the forum?</div>
+            <div class="px-1.5 py-1 truncate">One takeaway for local partners?</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="shrink-0 w-[228px] rounded-[1.35rem] border-[3px] border-zinc-600 bg-zinc-900 p-1 flex flex-col">
+      <div class="mx-auto mb-0.5 h-1 w-10 rounded-full bg-zinc-600"></div>
+      <div class="flex-1 rounded-[1rem] bg-zinc-950 px-2 py-1.5 overflow-hidden flex flex-col min-h-0">
+        <p class="text-[7px] uppercase tracking-[0.14em] text-sky-300/80 font-semibold">Live engagement</p>
+        <p class="text-xs font-bold leading-tight mb-1">Sample Event</p>
+        <div class="flex gap-1 p-0.5 rounded-lg bg-slate-900 border border-slate-700 mb-1">
+          <div class="flex-1 rounded-md py-1 text-center text-[9px] font-semibold bg-violet-600 text-white">Q&A</div>
+          <div class="flex-1 rounded-md py-1 text-center text-[9px] font-semibold bg-sky-600 text-white">Poll</div>
+        </div>
+        <div class="rounded-lg border border-violet-500/35 bg-violet-950/25 px-1.5 py-1 space-y-0.5 mb-1">
+          <p class="text-[8px] font-semibold text-violet-100">Ask a question</p>
+          <div class="rounded bg-violet-600 py-0.5 text-center text-[8px] font-semibold">Submit</div>
+        </div>
+        <div class="rounded-lg border border-sky-500/45 bg-sky-950/40 p-1.5 space-y-1 flex-1 min-h-0">
+          <p class="text-[9px] font-semibold text-sky-200">Open poll</p>
+          <p class="text-[9px] text-slate-100 leading-snug">Which session was most useful?</p>
+          <div class="space-y-1">
+            <div class="rounded border border-sky-500/55 bg-sky-950/60 px-1.5 py-1 text-[8px]">Keynotes</div>
+            <div class="rounded border border-slate-600 bg-slate-950/80 px-1.5 py-1 text-[8px] text-slate-300">Breakouts</div>
+            <div class="rounded border border-slate-600 bg-slate-950/80 px-1.5 py-1 text-[8px] text-slate-300">Networking</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

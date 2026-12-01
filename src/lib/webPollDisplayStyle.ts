@@ -28,10 +28,16 @@ export type SurfaceMotionId = 'off' | 'reveal' | 'grow';
 export type LowerOverflowId = 'squeeze' | 'rotate';
 /** Lower-third plate height in the 16∶9 frame (standard = current L3). */
 export type LowerHeightId = 'standard' | 'tall' | 'xl';
+/** Which side the pie/donut sits on in the lower-third band. */
+export type LowerChartSideId = 'left' | 'right';
 export type PipPlacementId = 'br' | 'bl' | 'tr' | 'tl';
 export type PipScaleId = 's' | 'm' | 'l' | 'xl';
+/** PiP plate height via aspect ratio (width still from pipScale). */
+export type PipHeightId = 'compact' | 'standard' | 'tall';
 export type StagePositionId = 'upper' | 'mid' | 'lower';
 export type StageLayoutId = 'full' | 'split';
+/** Full-bleed edge-to-edge vs classic inset stage plate. */
+export type StageFrameId = 'inset' | 'full';
 export type StageSplitSizeId = 'half' | 'third';
 export type StageSplitSideId = 'left' | 'right';
 export type TitleAlignId = 'left' | 'center' | 'right';
@@ -73,12 +79,18 @@ export type WebPollSurfacesStyle = {
   lowerOverflow: LowerOverflowId;
   /** Lower-third band height — standard keeps the classic L3; tall/xl fit more rows */
   lowerHeight: LowerHeightId;
+  /** Pie/donut side in the lower-third (legend fills the other side) */
+  lowerChartSide: LowerChartSideId;
   pipPlacement: PipPlacementId;
   pipScale: PipScaleId;
+  /** PiP plate aspect — taller plates leave room for pie legend / more rows */
+  pipHeight: PipHeightId;
   /** Where the results block sits in the 16∶9 stage frame (full layout) */
   stagePosition: StagePositionId;
   /** Full-bleed plate vs left/right split panel */
   stageLayout: StageLayoutId;
+  /** Stage plate margin: classic inset or edge-to-edge on the 16∶9 */
+  stageFrame: StageFrameId;
   stageSplitSize: StageSplitSizeId;
   stageSplitSide: StageSplitSideId;
   /** Broadcast control: surfaces animate on when true, off when false */
@@ -250,6 +262,32 @@ export function lowerBandHeightPct(height: LowerHeightId | undefined | null): nu
   return hit?.heightPct ?? 30;
 }
 
+export const PIP_HEIGHT_OPTIONS: {
+  id: PipHeightId;
+  label: string;
+  hint: string;
+  /** CSS aspect-ratio value (width / height) */
+  aspect: string;
+}[] = [
+  { id: 'compact', label: 'Compact', hint: 'Classic 4∶3 PiP', aspect: '4 / 3' },
+  { id: 'standard', label: 'Standard', hint: 'Square — more vertical room', aspect: '1 / 1' },
+  { id: 'tall', label: 'Tall', hint: 'Portrait PiP for pie + legend / packed rows', aspect: '3 / 4' },
+];
+
+export function pipAspectRatio(height: PipHeightId | undefined | null): string {
+  const hit = PIP_HEIGHT_OPTIONS.find((o) => o.id === height);
+  return hit?.aspect ?? '4 / 3';
+}
+
+export const LOWER_CHART_SIDE_OPTIONS: {
+  id: LowerChartSideId;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'left', label: 'Chart left', hint: 'Pie/donut on the left · legend on the right' },
+  { id: 'right', label: 'Chart right', hint: 'Pie/donut on the right · legend on the left' },
+];
+
 export const STAGE_POSITION_OPTIONS: {
   id: StagePositionId;
   label: string;
@@ -266,6 +304,22 @@ export const STAGE_LAYOUT_OPTIONS: {
   { id: 'full', label: 'Full' },
   { id: 'split', label: 'Split' },
 ];
+
+export const STAGE_FRAME_OPTIONS: {
+  id: StageFrameId;
+  label: string;
+  hint: string;
+  /** Absolute inset % on each edge (0 = edge-to-edge) */
+  insetPct: number;
+}[] = [
+  { id: 'inset', label: 'Inset', hint: 'Classic stage plate with margin', insetPct: 4 },
+  { id: 'full', label: 'Full screen', hint: 'Edge-to-edge on the 16∶9 frame', insetPct: 0 },
+];
+
+export function stageFrameInsetPct(frame: StageFrameId | undefined | null): number {
+  const hit = STAGE_FRAME_OPTIONS.find((o) => o.id === frame);
+  return hit?.insetPct ?? 4;
+}
 
 export const STAGE_SPLIT_SIZE_OPTIONS: {
   id: StageSplitSizeId;
@@ -377,10 +431,13 @@ export const DEFAULT_DISPLAY_STYLE: WebPollDisplayStyle = {
     motion: 'grow',
     lowerOverflow: 'squeeze',
     lowerHeight: 'standard',
+    lowerChartSide: 'right',
     pipPlacement: 'br',
     pipScale: 'l',
+    pipHeight: 'compact',
     stagePosition: 'mid',
     stageLayout: 'full',
+    stageFrame: 'inset',
     stageSplitSize: 'half',
     stageSplitSide: 'right',
     onAir: false,
@@ -932,6 +989,16 @@ export function normalizeWebPollDisplayStyle(
       ? lowerHeightRaw
       : DEFAULT_DISPLAY_STYLE.surfaces.lowerHeight;
 
+  const lowerChartSideRaw = String(
+    surfSrc.lowerChartSide ||
+      surfSrc.lower_chart_side ||
+      DEFAULT_DISPLAY_STYLE.surfaces.lowerChartSide
+  ).toLowerCase();
+  const lowerChartSide: LowerChartSideId =
+    lowerChartSideRaw === 'left' || lowerChartSideRaw === 'right'
+      ? lowerChartSideRaw
+      : DEFAULT_DISPLAY_STYLE.surfaces.lowerChartSide;
+
   const pipRaw = String(
     surfSrc.pipPlacement || surfSrc.pip_placement || DEFAULT_DISPLAY_STYLE.surfaces.pipPlacement
   ).toLowerCase();
@@ -948,6 +1015,14 @@ export function normalizeWebPollDisplayStyle(
       ? pipScaleRaw
       : DEFAULT_DISPLAY_STYLE.surfaces.pipScale;
 
+  const pipHeightRaw = String(
+    surfSrc.pipHeight || surfSrc.pip_height || DEFAULT_DISPLAY_STYLE.surfaces.pipHeight
+  ).toLowerCase();
+  const pipHeight: PipHeightId =
+    pipHeightRaw === 'standard' || pipHeightRaw === 'tall' || pipHeightRaw === 'compact'
+      ? pipHeightRaw
+      : DEFAULT_DISPLAY_STYLE.surfaces.pipHeight;
+
   const stageRaw = String(
     surfSrc.stagePosition || surfSrc.stage_position || DEFAULT_DISPLAY_STYLE.surfaces.stagePosition
   ).toLowerCase();
@@ -960,6 +1035,12 @@ export function normalizeWebPollDisplayStyle(
     surfSrc.stageLayout || surfSrc.stage_layout || DEFAULT_DISPLAY_STYLE.surfaces.stageLayout
   ).toLowerCase();
   const stageLayout: StageLayoutId = layoutRaw === 'split' ? 'split' : 'full';
+
+  const frameRaw = String(
+    surfSrc.stageFrame || surfSrc.stage_frame || DEFAULT_DISPLAY_STYLE.surfaces.stageFrame
+  ).toLowerCase();
+  const stageFrame: StageFrameId =
+    frameRaw === 'full' || frameRaw === 'inset' ? frameRaw : DEFAULT_DISPLAY_STYLE.surfaces.stageFrame;
 
   const splitSizeRaw = String(
     surfSrc.stageSplitSize ||
@@ -1053,10 +1134,13 @@ export function normalizeWebPollDisplayStyle(
       motion,
       lowerOverflow,
       lowerHeight,
+      lowerChartSide,
       pipPlacement,
       pipScale,
+      pipHeight,
       stagePosition,
       stageLayout,
+      stageFrame,
       stageSplitSize,
       stageSplitSide,
       onAir,

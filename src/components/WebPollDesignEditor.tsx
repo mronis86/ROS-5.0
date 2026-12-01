@@ -5,7 +5,10 @@ import {
   BAR_THICKNESS_OPTIONS,
   COLOR_PRESETS,
   CORNER_STYLE_OPTIONS,
+  LOWER_CHART_SIDE_OPTIONS,
   LOWER_HEIGHT_OPTIONS,
+  PIP_HEIGHT_OPTIONS,
+  STAGE_FRAME_OPTIONS,
   STAGE_POSITION_OPTIONS,
   barStyleFromThickness,
   cornerClass,
@@ -19,7 +22,9 @@ import {
   TITLE_ALIGN_OPTIONS,
   lowerBandHeightPct,
   lowerBarHeightPx,
+  pipAspectRatio,
   stageBandHeightPct,
+  stageFrameInsetPct,
   stageItemGapCqh,
   stylesForPollType,
   surfaceLayout,
@@ -27,9 +32,12 @@ import {
   type BarGapId,
   type BarThicknessId,
   type CornerStyleId,
+  type LowerChartSideId,
   type LowerHeightId,
+  type PipHeightId,
   type ResultLook,
   type ResultStyleId,
+  type StageFrameId,
   type StagePositionId,
   type StageSplitSideId,
   type StageSplitSizeId,
@@ -440,8 +448,13 @@ function ResultsChart({
       cursor += slice;
       return `${look.accentBars ? c.color : '#94a3b8'} ${start}% ${cursor}%`;
     });
-    const hole =
-      resultStyle === 'donut' ? 'radial-gradient(circle, #0f172a 46%, transparent 47%)' : '';
+    const donutMask =
+      resultStyle === 'donut'
+        ? {
+            WebkitMaskImage: 'radial-gradient(circle, transparent 45%, #000 46%)',
+            maskImage: 'radial-gradient(circle, transparent 45%, #000 46%)',
+          }
+        : null;
     return (
       <div
         className="space-y-3"
@@ -453,9 +466,8 @@ function ResultsChart({
           <div
             className="w-28 h-28 rounded-full shrink-0"
             style={{
-              background: hole
-                ? `${hole}, conic-gradient(${stops.join(', ')})`
-                : `conic-gradient(${stops.join(', ')})`,
+              background: `conic-gradient(${stops.join(', ')})`,
+              ...donutMask,
             }}
           />
           <ul className="space-y-2.5 min-w-0">
@@ -1033,37 +1045,55 @@ function SurfacePie({
     cursor += slice;
     return `${look.accentBars ? c.color : '#94a3b8'} ${start}% ${cursor}%`;
   });
-  const hole = donut
-    ? 'radial-gradient(circle, rgba(7,11,20,0.95) 46%, transparent 47%)'
-    : '';
-  const chartBg = hole
-    ? `${hole}, conic-gradient(${stops.join(', ')})`
-    : `conic-gradient(${stops.join(', ')})`;
+  // Conic fill only — donut hole via mask so it stays circular with the disk.
+  const chartBg = `conic-gradient(${stops.join(', ')})`;
+  const donutMask = donut
+    ? {
+        WebkitMaskImage: 'radial-gradient(circle, transparent 45%, #000 46%)',
+        maskImage: 'radial-gradient(circle, transparent 45%, #000 46%)',
+      }
+    : null;
 
   const isStage = scale === 'stage';
   const isSplit = scale === 'split';
+  const isPip = scale === 'pip';
   const labelSize = isStage
     ? 'clamp(14px, 2.2cqi, 22px)'
     : isSplit
       ? 'clamp(12px, 2.6cqi, 16px)'
       : scale === 'lower'
         ? 'clamp(11px, 2.4cqh, 15px)'
-        : 10;
+        : 11;
   const metricSize = isStage
     ? 'clamp(14px, 2.1cqi, 20px)'
     : isSplit
       ? 'clamp(12px, 2.4cqi, 15px)'
       : scale === 'lower'
         ? 'clamp(11px, 2.2cqh, 14px)'
-        : 10;
-  const swatch = isStage ? 12 : isSplit ? 10 : scale === 'lower' ? 9 : 7;
+        : 11;
+  const swatch = isStage ? 12 : isSplit ? 10 : scale === 'lower' ? 9 : 8;
   const rowGap = isStage
     ? 'clamp(10px, 2.2cqh, 18px)'
     : isSplit
       ? 'clamp(6px, 1.6cqh, 12px)'
       : scale === 'lower'
         ? 3
-        : 2;
+        : 4;
+
+  /** Largest square that fits the sized parent (parent must set container-type: size). */
+  const pieDisk = (shadow = '0 0 0 1px rgba(255,255,255,0.12)') => (
+    <div
+      className="rounded-full shrink-0"
+      style={{
+        width: 'min(100cqh, 100cqi)',
+        height: 'min(100cqh, 100cqi)',
+        background: chartBg,
+        boxShadow: shadow,
+        ...donutMask,
+        ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
+      }}
+    />
+  );
 
   const legend = (
     <ul
@@ -1076,7 +1106,7 @@ function SurfacePie({
         listStyle: 'none',
         margin: 0,
         padding: 0,
-        flex: isStage ? '1 1 0' : isSplit ? '0 0 auto' : '1 1 0',
+        flex: isStage ? '1 1 0' : isSplit || isPip ? '0 0 auto' : '1 1 0',
         minWidth: isStage ? 'min(40cqi, 16rem)' : undefined,
         maxWidth: isStage ? 'min(52cqi, 28rem)' : undefined,
         height: scale === 'lower' ? '100%' : undefined,
@@ -1091,7 +1121,7 @@ function SurfacePie({
             display: 'grid',
             gridTemplateColumns: 'auto minmax(0, 1fr) auto',
             alignItems: 'center',
-            columnGap: scale === 'pip' ? 5 : isStage ? 12 : 8,
+            columnGap: isPip ? 6 : isStage ? 12 : 8,
             whiteSpace: 'nowrap',
             ...surfaceAnim(motion, 'reveal', 'ros-fade-in', { delayMs: 120 + i * 50 }),
           }}
@@ -1125,7 +1155,7 @@ function SurfacePie({
               letterSpacing: '-0.02em',
               whiteSpace: 'nowrap',
               textShadow: '0 1px 2px rgba(0,0,0,0.45)',
-              paddingLeft: 8,
+              paddingLeft: isPip ? 6 : 8,
             }}
           >
             {metricLabel(c, total, look)}
@@ -1149,19 +1179,11 @@ function SurfacePie({
           ...surfaceAnim(motion, 'reveal', 'ros-fade-in'),
         }}
       >
-        <div className="min-h-0 min-w-0 h-full flex items-center justify-center">
-          <div
-            className="rounded-full"
-            style={{
-              height: 'min(100%, 72cqi)',
-              width: 'auto',
-              aspectRatio: '1',
-              maxWidth: '100%',
-              background: chartBg,
-              boxShadow: '0 0 0 1px rgba(255,255,255,0.14)',
-              ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
-            }}
-          />
+        <div
+          className="min-h-0 min-w-0 h-full flex items-center justify-center"
+          style={{ containerType: 'size' }}
+        >
+          {pieDisk('0 0 0 1px rgba(255,255,255,0.14)')}
         </div>
         {legend}
       </div>
@@ -1178,20 +1200,9 @@ function SurfacePie({
       >
         <div
           className="flex justify-center items-center min-h-0"
-          style={{ flex: '1 1 0' }}
+          style={{ flex: '1 1 0', containerType: 'size' }}
         >
-          <div
-            className="rounded-full"
-            style={{
-              height: 'min(100%, 92%)',
-              width: 'auto',
-              aspectRatio: '1',
-              maxWidth: '100%',
-              background: chartBg,
-              boxShadow: '0 0 0 1px rgba(255,255,255,0.14)',
-              ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
-            }}
-          />
+          {pieDisk('0 0 0 1px rgba(255,255,255,0.14)')}
         </div>
         <div className="min-h-0 shrink-0" style={{ flex: '0 0 auto' }}>
           {legend}
@@ -1200,59 +1211,60 @@ function SurfacePie({
     );
   }
 
-  if (scale === 'pip') {
+  if (isPip) {
     return (
       <div
         key={motionKey}
         className="h-full min-h-0 flex flex-col items-stretch"
-        style={{ gap: 3, ...surfaceAnim(motion, 'reveal', 'ros-fade-in') }}
+        style={{ gap: 6, ...surfaceAnim(motion, 'reveal', 'ros-fade-in') }}
       >
         <div
-          className="flex justify-center items-center min-h-0"
-          style={{ flex: '2.2 1 0', minHeight: 0 }}
+          className="flex justify-center items-center min-h-0 w-full"
+          style={{ flex: '1 1 0', minHeight: 0, containerType: 'size' }}
         >
-          <div
-            className="rounded-full"
-            style={{
-              height: '100%',
-              aspectRatio: '1',
-              maxWidth: '100%',
-              background: chartBg,
-              boxShadow: '0 0 0 1px rgba(255,255,255,0.12)',
-              ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
-            }}
-          />
+          {pieDisk()}
         </div>
-        <div className="min-h-0" style={{ flex: '0.7 0 0', maxHeight: '38%' }}>
-          {legend}
-        </div>
+        <div className="min-h-0 min-w-0 shrink-0 overflow-hidden">{legend}</div>
       </div>
     );
   }
 
-  // Lower: legend fills the left; donut sits on the right (full band height).
+  // Lower: legend + donut side-by-side; chart side is selectable.
+  const chartSide: LowerChartSideId =
+    surfaces.lowerChartSide === 'left' ? 'left' : 'right';
+  const chartCell = (
+    <div
+      className="h-full w-full min-h-0 flex items-center justify-center"
+      style={{ containerType: 'size' }}
+    >
+      {pieDisk()}
+    </div>
+  );
+
   return (
     <div
       key={motionKey}
       className="h-full w-full min-h-0 grid items-center"
       style={{
-        gridTemplateColumns: 'minmax(0, 1fr) auto',
+        gridTemplateColumns:
+          chartSide === 'left'
+            ? 'minmax(0, 32%) minmax(0, 1fr)'
+            : 'minmax(0, 1fr) minmax(0, 32%)',
         columnGap: 10,
         ...surfaceAnim(motion, 'reveal', 'ros-fade-in'),
       }}
     >
-      {legend}
-      <div
-        className="rounded-full shrink-0"
-        style={{
-          height: '100%',
-          aspectRatio: '1',
-          maxWidth: '42%',
-          background: chartBg,
-          boxShadow: '0 0 0 1px rgba(255,255,255,0.12)',
-          ...surfaceAnim(motion, 'pie', 'ros-pie-in', { delayMs: 80 }),
-        }}
-      />
+      {chartSide === 'left' ? (
+        <>
+          {chartCell}
+          {legend}
+        </>
+      ) : (
+        <>
+          {legend}
+          {chartCell}
+        </>
+      )}
     </div>
   );
 }
@@ -1707,7 +1719,8 @@ function stagePlateFrameStyle(
   panel: 'full' | 'split'
 ): React.CSSProperties {
   if (panel !== 'split') {
-    return { inset: '4%' };
+    const insetPct = stageFrameInsetPct(surfaces.stageFrame);
+    return insetPct <= 0 ? { inset: 0 } : { inset: `${insetPct}%` };
   }
   const widthPct = surfaces.stageSplitSize === 'third' ? 33.333 : 50;
   const side = surfaces.stageSplitSide === 'left' ? 'left' : 'right';
@@ -1758,7 +1771,9 @@ function StagePlate({
   const bandPct = stageBandHeightPct(layout.thickness);
 
   const outsetBorder = plateOutsetBorderShadow(layout);
-  const plateRound = isSplit ? '' : cornerClass(layout.cornerStyle, 'rounded-lg');
+  const stageFullBleed = !isSplit && stageFrameInsetPct(surfaces.stageFrame) <= 0;
+  // Full-screen stage sits on the 16∶9 edges — square corners read cleaner than inset rounds.
+  const plateRound = isSplit || stageFullBleed ? '' : cornerClass(layout.cornerStyle, 'rounded-lg');
 
   return (
     <div
@@ -1956,7 +1971,10 @@ function LowerPlate({
         {layout.showBorder !== false || layout.showBackground !== false ? (
           <div className="w-1.5 shrink-0" style={{ background: accent }} />
         ) : null}
-        <div className="flex-1 min-w-0 px-2.5 py-1.5 flex flex-col gap-1 min-h-0">
+        <div
+          className="flex-1 min-w-0 px-2.5 py-1.5 flex flex-col gap-1 min-h-0"
+          style={{ containerType: 'size' }}
+        >
           {showTitle || showVoteCount ? (
             <div
               className="flex items-center gap-2 shrink-0 min-w-0"
@@ -1987,7 +2005,7 @@ function LowerPlate({
               ) : null}
             </div>
           ) : null}
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-0" style={{ containerType: 'size' }}>
             <SurfaceChart
               choices={visible}
               style={style}
@@ -2044,6 +2062,7 @@ function PipPlate({
   const { surfaces } = style;
   const motion = surfaces.motion;
   const widthPct = PIP_WIDTH[surfaces.pipScale] || 24;
+  const aspect = pipAspectRatio(surfaces.pipHeight);
   const layout = surfaceLayout(surfaces, 'pip', style.barThickness);
   const showTitle = layout.showTitle !== false;
   const showVoteCount = layout.showVoteCount !== false;
@@ -2059,10 +2078,12 @@ function PipPlate({
   return (
     <div
       key={motionKey}
-      className={`absolute aspect-[4/3] ${plateRound} flex flex-col`}
+      className={`absolute ${plateRound} flex flex-col`}
       style={{
         ...pipPositionStyle(surfaces.pipPlacement),
         width: `${widthPct}%`,
+        aspectRatio: aspect,
+        containerType: 'size',
         background: plateBackgroundCss(layout),
         border: '0 solid transparent',
         boxShadow: [outsetBorder, '0 18px 40px rgba(0,0,0,0.45)'].filter(Boolean).join(', '),
@@ -2225,6 +2246,7 @@ export default function WebPollDesignEditor({
     showBarThickness && preview !== 'results';
   const stagePosLive =
     preview === 'stage' && !showVerticalScale;
+  const stageFrameLive = preview === 'stage';
   const splitLive = preview === 'split';
   const lowerLive = preview === 'lower';
   const lowerOverflowLive =
@@ -2628,6 +2650,35 @@ export default function WebPollDesignEditor({
                       </div>
                     </div>
                   )}
+                  <div className={stageFrameLive ? '' : 'opacity-60'}>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                      Stage frame
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {STAGE_FRAME_OPTIONS.map((opt) => (
+                        <Chip
+                          key={opt.id}
+                          active={(value.surfaces.stageFrame || 'inset') === opt.id}
+                          disabled={!stageFrameLive}
+                          title={
+                            stageFrameLive
+                              ? opt.hint
+                              : 'Only affects the Stage preview'
+                          }
+                          onClick={() =>
+                            patch({
+                              surfaces: {
+                                ...value.surfaces,
+                                stageFrame: opt.id as StageFrameId,
+                              },
+                            })
+                          }
+                        >
+                          {opt.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
                   <div className={splitLive ? '' : 'opacity-60'}>
                     <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
                       Split surface
@@ -2907,6 +2958,46 @@ export default function WebPollDesignEditor({
                       ))}
                     </div>
                   </div>
+                  <div
+                    className={`flex flex-col gap-0.5 ${
+                      lowerLive &&
+                      (value.resultStyle === 'pie' || value.resultStyle === 'donut')
+                        ? ''
+                        : 'opacity-50'
+                    }`}
+                  >
+                    <span className="text-[10px] uppercase tracking-wide text-slate-500">
+                      Lower chart side
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {LOWER_CHART_SIDE_OPTIONS.map((opt) => (
+                        <Chip
+                          key={opt.id}
+                          active={(value.surfaces.lowerChartSide || 'right') === opt.id}
+                          disabled={
+                            !lowerLive ||
+                            (value.resultStyle !== 'pie' && value.resultStyle !== 'donut')
+                          }
+                          title={
+                            lowerLive &&
+                            (value.resultStyle === 'pie' || value.resultStyle === 'donut')
+                              ? opt.hint
+                              : 'Only for Lower pie / donut'
+                          }
+                          onClick={() =>
+                            patch({
+                              surfaces: {
+                                ...value.surfaces,
+                                lowerChartSide: opt.id as LowerChartSideId,
+                              },
+                            })
+                          }
+                        >
+                          {opt.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
                   <label
                     className={`flex flex-col gap-0.5 ${lowerOverflowLive ? '' : 'opacity-50'}`}
                   >
@@ -2986,6 +3077,31 @@ export default function WebPollDesignEditor({
                       <option value="xl">XL · 42%</option>
                     </select>
                   </label>
+                  <div className={`flex flex-col gap-0.5 ${pipLive ? '' : 'opacity-50'}`}>
+                    <span className="text-[10px] uppercase tracking-wide text-slate-500">
+                      PiP height
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {PIP_HEIGHT_OPTIONS.map((opt) => (
+                        <Chip
+                          key={opt.id}
+                          active={(value.surfaces.pipHeight || 'compact') === opt.id}
+                          disabled={!pipLive}
+                          title={pipLive ? opt.hint : 'Only affects the PiP preview'}
+                          onClick={() =>
+                            patch({
+                              surfaces: {
+                                ...value.surfaces,
+                                pipHeight: opt.id as PipHeightId,
+                              },
+                            })
+                          }
+                        >
+                          {opt.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : null}
