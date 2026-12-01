@@ -144,11 +144,9 @@ export function calculateScheduleStartTime(
     }
 
     const itemDay = current.day || 1;
+    // Show Break has no duration / start slot — pin lives on the session cue.
     if (isShowBreakProgramType(current.programType)) {
-      const nextIdx = firstSessionCueIndexAfter(schedule, idx, itemDay, (row) =>
-        itemCountsTowardStartTime(row as ScheduleStartItem, indentedLookup)
-      );
-      return nextIdx >= 0 ? calcAt(nextIdx) : '';
+      return '';
     }
 
     const breakIdx = lastShowBreakIndexBefore(schedule, idx, itemDay);

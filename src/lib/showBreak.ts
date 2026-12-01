@@ -148,6 +148,11 @@ export function sessionAnchorAfterBreak(
     );
   };
 
+  // Prefer the Show Break row's own pin (source of truth for "session starts at",
+  // including multi-hour lunches that are not modeled as row duration).
+  const onBreak = sessionStartTimeOf(schedule[breakIndex]);
+  if (onBreak) return { firstIdx, time: onBreak, orphanIdx: -1 };
+
   const onFirst = sessionStartTimeOf(schedule[firstIdx]) || lockedOf(schedule[firstIdx]);
   if (onFirst) return { firstIdx, time: onFirst, orphanIdx: -1 };
 
@@ -159,6 +164,39 @@ export function sessionAnchorAfterBreak(
     if (pin) return { firstIdx, time: pin, orphanIdx: i };
   }
   return { firstIdx, time: '', orphanIdx: -1 };
+}
+
+/** Apply a session-resume HH:MM onto the Show Break row and its first session cue. */
+export function applySessionResumePin<T extends BreakRow>(
+  schedule: T[],
+  breakIndex: number,
+  time: string,
+  countsToward: (row: BreakRow, index: number) => boolean
+): T[] {
+  const pin = normalizeBreakStartTime(time);
+  if (!pin || breakIndex < 0 || !schedule[breakIndex]) return schedule;
+  const day = schedule[breakIndex].day || 1;
+  const firstIdx = firstSessionCueIndexAfter(schedule, breakIndex, day, countsToward);
+  return schedule.map((row, idx) => {
+    if (idx === breakIndex) {
+      return { ...row, sessionStartTime: pin, breakStartTime: pin };
+    }
+    if (firstIdx >= 0 && idx === firstIdx) {
+      return { ...row, sessionStartTime: pin };
+    }
+    // Drop stale pins on other cues in this same session so the break/first win.
+    if (
+      idx > breakIndex &&
+      idx !== firstIdx &&
+      (row.day || 1) === day &&
+      !isShowBreakProgramType(row.programType) &&
+      sessionStartTimeOf(row) &&
+      lastShowBreakIndexBefore(schedule, idx, day) === breakIndex
+    ) {
+      return { ...row, sessionStartTime: undefined };
+    }
+    return row;
+  });
 }
 
 /** Latest Show Break on this day before `index`, or -1. */

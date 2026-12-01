@@ -157,6 +157,9 @@ export interface ScheduleRowProps {
   ) => void;
   /** Show Break banner: next session cue, e.g. "CUE 16". */
   resumeCueLabel?: string;
+  /** HH:MM session restart clock for this Show Break (editable). */
+  sessionResumeTime?: string;
+  onSessionResumeTimeChange?: (breakItemId: number, hhmm: string) => void;
   /** Show Break Start mirrors this next-session cue. */
   resumeStartMirror?: {
     itemId: number;
@@ -250,6 +253,8 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
   onSegmentSpellingPatch,
   resumeCueLabel = '',
   resumeStartMirror = null,
+  sessionResumeTime = '',
+  onSessionResumeTimeChange,
 }) => {
   const segmentWrap = segmentNameDisplayMode === 'wrap';
   // One height measure per row render (shared by all custom-column cells)
@@ -487,9 +492,14 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
       visibleColumns.programType ? flexOrder('programType') : 0,
       visibleColumns.duration ? flexOrder('duration') : 0
     ) + 1;
-  /** Show Break keeps a Duration-width spacer, then banner for the remaining columns. */
-  const showBreakBannerOrder = splitBannerOrder;
-  /** Exact width of columns the Delay/Show Break banner replaces — keeps row scroll width = header. */
+  /**
+   * Show Break has no duration — banner starts in the Duration column and spans
+   * Duration + everything Delay would replace after it.
+   */
+  const showBreakBannerOrder = visibleColumns.duration
+    ? flexOrder('duration')
+    : splitBannerOrder;
+  /** Exact width of columns the Delay banner replaces — keeps row scroll width = header. */
   const bannerReplacementWidth = (() => {
     let w = 0;
     if (visibleColumns.segmentName) w += Number(columnWidths.segmentName) || 0;
@@ -514,6 +524,9 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
     }
     return w;
   })();
+  const showBreakBannerWidth =
+    bannerReplacementWidth +
+    (visibleColumns.duration ? Number(columnWidths.duration) || 0 : 0);
   /** Q&A keeps Segment Name, then collapses the rest into one banner (like Delay/Show Break). */
   const qaBannerWidth = Math.max(
     0,
@@ -638,13 +651,21 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
       )}
       {/* Start time — skipped when pinned beside CUE (stickyStartColumn) */}
       {visibleColumns.start ? (
+        isShowBreakProgramType(item.programType) ? (
+        <div
+          className="px-4 py-2 border-r border-slate-600 flex items-center justify-center flex-shrink-0 min-w-0 text-slate-500 text-sm"
+          style={{ width: columnWidths.start, flex: `0 0 ${columnWidths.start}px` }}
+          title="Show Break has no start time — set Session starts on the banner"
+        >
+          —
+        </div>
+        ) : (
         <StartTimeColumnCell
           itemId={resumeStartMirror?.itemId ?? item.id}
           index={resumeStartMirror?.index ?? index}
           width={columnWidths.start}
           isIndented={
             !resumeStartMirror &&
-            !isShowBreakProgramType(item.programType) &&
             Boolean(indentedCues[item.id] || item.isIndented || item.isTimedMarker)
           }
           showMode={showMode}
@@ -665,6 +686,7 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
           }
           style={colBox(columnWidths.start, 'start')}
         />
+        )
       ) : null}
       {/* Program type column (moved directly after Start) */}
       {visibleColumns.programType && isQaRow ? (
@@ -776,13 +798,6 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
           <span className="text-[10px] uppercase tracking-wide text-sky-500">no dur</span>
         </div>
       ) : null}
-      {visibleColumns.duration && isShowBreakProgramType(item.programType) && (
-        <div
-          className="border-r border-slate-600 flex-shrink-0"
-          style={colBox(columnWidths.duration, 'duration')}
-          aria-hidden
-        />
-      )}
       {visibleColumns.duration && !item.isTimedMarker && !isShowBreakProgramType(item.programType) && (() => {
         // Q&A rows use the same duration editors, with a marker-style caption below.
         const durationChanged = showWasUnderDuration && originalDuration &&
@@ -979,17 +994,37 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
         </div>
       ) : isShowBreakProgramType(item.programType) ? (
         <div
-          className="flex items-center gap-3 overflow-hidden border-r border-cyan-400/60 px-3 py-2"
-          style={scrollColumnBoxStyle(bannerReplacementWidth, showBreakBannerOrder)}
+          className="flex items-center gap-4 overflow-hidden border-r border-cyan-400/60 px-3 py-2"
+          style={scrollColumnBoxStyle(showBreakBannerWidth, showBreakBannerOrder)}
         >
-          {[0, 1, 2, 3, 4, 5].map((marker) => (
-            <span
-              key={marker}
-              className="min-w-0 flex-1 truncate whitespace-nowrap rounded-lg border-2 border-cyan-300/80 bg-cyan-950/80 px-3 py-2 text-center text-sm font-bold tracking-wide text-cyan-50 shadow-md"
-            >
-              Show Break Starts Here - {resumeCueLabel || 'Cue'}
-            </span>
-          ))}
+          <label
+            className="flex flex-shrink-0 items-center gap-2 rounded-lg border-2 border-cyan-300/80 bg-cyan-950/80 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-cyan-100/90 shadow-md"
+            title="Clock when the next session begins. Use a later time for a long lunch — this row has no duration."
+          >
+            Session starts
+            <input
+              type="time"
+              value={sessionResumeTime || ''}
+              disabled={
+                currentUserRole === 'VIEWER' ||
+                !onSessionResumeTimeChange ||
+                isLockedByOther
+              }
+              onFocus={() => beginCellEdit()}
+              onChange={(e) => {
+                if (!beginCellEdit()) return;
+                onSessionResumeTimeChange?.(item.id, e.target.value);
+              }}
+              className="rounded border border-cyan-500/60 bg-slate-900 px-2 py-1 font-mono text-sm font-bold normal-case tracking-normal text-white focus:border-cyan-300 focus:outline-none disabled:opacity-60"
+            />
+          </label>
+          <div className="flex min-w-0 flex-1 items-center rounded-lg border-2 border-cyan-300/80 bg-cyan-950/80 px-4 py-2.5 text-cyan-50 shadow-md">
+            <p className="max-w-[52rem] text-base font-medium leading-snug text-cyan-50/95 line-clamp-2">
+              <span className="font-bold text-cyan-100">Show Break Row</span>
+              {' — '}
+              splits the day at Session starts ({resumeCueLabel || 'next cue'} and below). No duration; later time = longer break. Mark ★ below, then Section On when live.
+            </p>
+          </div>
         </div>
       ) : isQaRow ? (
         <>
@@ -2436,6 +2471,7 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
   if (prevProps.segmentSpellingMode !== nextProps.segmentSpellingMode) return false;
   if (prevProps.onSegmentSpellingPatch !== nextProps.onSegmentSpellingPatch) return false;
   if (prevProps.resumeCueLabel !== nextProps.resumeCueLabel) return false;
+  if ((prevProps.sessionResumeTime || '') !== (nextProps.sessionResumeTime || '')) return false;
   if ((prevProps.resumeStartMirror?.itemId ?? null) !== (nextProps.resumeStartMirror?.itemId ?? null)) return false;
   if ((prevProps.resumeStartMirror?.index ?? -1) !== (nextProps.resumeStartMirror?.index ?? -1)) return false;
   if ((prevProps.resumeStartMirror?.lockedStartTime ?? null) !== (nextProps.resumeStartMirror?.lockedStartTime ?? null)) return false;

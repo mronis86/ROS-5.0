@@ -73,6 +73,7 @@ import {
   normalizeBreakStartTime,
   parseBreakStartTimeToSeconds,
   sameShowSession,
+  applySessionResumePin,
   sessionAnchorAfterBreak,
   sessionStartTimeOf,
 } from '../lib/showBreak';
@@ -13663,24 +13664,16 @@ const RunOfShowPage: React.FC = () => {
 
   const addShowBreak = () => {
     const label = String(showBreakLabel || '').trim() || 'Show Break';
-    const afterIndex = insertRowPosition != null ? insertRowPosition + 1 : -1;
-    const nextCue =
-      afterIndex >= 0
-        ? schedule.slice(afterIndex).find(
-            (row) =>
-              (row.day || 1) === delayBlockDay &&
-              !isShowBreakProgramType(row.programType) &&
-              itemCountsTowardStartTime(row, indentedCues)
-          )
-        : null;
-    const nextCueIndex = nextCue ? schedule.findIndex((row) => row.id === nextCue.id) : -1;
-    const pin =
-      nextCueIndex >= 0
-        ? normalizeBreakStartTime(
-            lockedStartTimes[nextCue.id] || calculateStartTime(nextCueIndex)
-          )
-        : '';
+    // Explicit afternoon/evening restart — never reuse morning cascade times
+    // (that was pinning long lunches to e.g. 12:44 instead of 14:30 / 17:00).
+    const pin = normalizeBreakStartTime(showBreakStartTime);
+    if (!pin) {
+      alert('Enter when the next session should start (e.g. 14:30 for a long lunch).');
+      return;
+    }
+    const breakId = Date.now() + Math.floor(Math.random() * 1000);
     addScheduleItem({
+      id: breakId,
       cue: '',
       day: delayBlockDay,
       programType: SHOW_BREAK_PROGRAM_TYPE,
@@ -13702,17 +13695,63 @@ const RunOfShowPage: React.FC = () => {
       isIndented: false,
       timerDisplay: 'countdown',
       customFields: {},
+      sessionStartTime: pin,
+      breakStartTime: pin,
     });
-    if (nextCue && pin) {
-      setSchedule((prev) =>
-        prev.map((row) =>
-          row.id === nextCue.id && !sessionStartTimeOf(row)
-            ? { ...row, sessionStartTime: pin }
-            : row
-        )
+    // Pin the Show Break + first cue below it (multi-hour lunch = later clock, not morning cascade).
+    // Also arm the cyan session ★ on that first cue so the 2nd start is ready without hunting.
+    const armSession = { id: null as number | null };
+    setSchedule((prev) => {
+      const breakIdx = prev.findIndex((row) => row.id === breakId);
+      if (breakIdx < 0) return prev;
+      const pinned = applySessionResumePin(prev, breakIdx, pin, (row) =>
+        itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
       );
-    }
+      const first = nextSessionCueOf(pinned, breakIdx, (row) =>
+        itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
+      );
+      if (!first) return pinned;
+      armSession.id = first.item.id;
+      return pinned.map((row) => ({
+        ...row,
+        isSessionStartCue: row.id === first.item.id,
+        sessionStartOvertime: row.id === first.item.id ? 0 : row.sessionStartOvertime,
+      }));
+    });
+    queueMicrotask(() => {
+      if (armSession.id == null) return;
+      setSessionStartCueId(armSession.id);
+      setSessionShowStartOvertime(0);
+    });
     setShowShowBreakModal(false);
+  };
+
+  const updateShowBreakResumeTime = (breakItemId: number, rawTime: string) => {
+    const pin = normalizeBreakStartTime(rawTime);
+    if (!pin) return;
+    const breakIdx = schedule.findIndex((row) => row.id === breakItemId);
+    if (breakIdx < 0) return;
+    const day = schedule[breakIdx]?.day || 1;
+    const next = applySessionResumePin(schedule, breakIdx, pin, (row) =>
+      itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
+    );
+    setSchedule(next);
+    // Drop locked clocks in this session so the new pin drives the cascade.
+    setLockedStartTimes((locked) => {
+      const cleared = { ...locked };
+      let changed = false;
+      for (let i = breakIdx + 1; i < next.length; i++) {
+        const row = next[i];
+        if (!row || (row.day || 1) !== day) continue;
+        if (isShowBreakProgramType(row.programType)) break;
+        if (row.id != null && cleared[row.id]) {
+          delete cleared[row.id];
+          changed = true;
+        }
+      }
+      return changed ? cleared : locked;
+    });
+    handleUserEditing();
   };
 
   // Add a breakout room (sub-indented cue) for a Breakout Session
@@ -15359,11 +15398,10 @@ const RunOfShowPage: React.FC = () => {
     }
 
     const itemDay = currentItem.day || 1;
+    // Show Break has no duration and does not occupy a start slot — session
+    // clock lives on "Session starts" + the first cue below.
     if (isShowBreakProgramType(currentItem.programType)) {
-      const next = nextSessionCueOf(schedule, index, (row) =>
-        itemCountsTowardStartTime(row as ScheduleItem, indentedCues)
-      );
-      return next ? calculateStartTime(next.index) : '';
+      return '';
     }
 
     const breakIdx = lastShowBreakIndexBefore(schedule, index, itemDay);
@@ -15430,6 +15468,9 @@ const RunOfShowPage: React.FC = () => {
       if (!anchor || !anchor.time) return;
       const first = schedule[anchor.firstIdx];
       if (!first) return;
+      if (!sessionStartTimeOf(item)) {
+        moveToFirst.push({ id: item.id, time: anchor.time });
+      }
       if (!sessionStartTimeOf(first)) {
         moveToFirst.push({ id: first.id, time: anchor.time });
       }
@@ -15443,7 +15484,11 @@ const RunOfShowPage: React.FC = () => {
       prev.map((row) => {
         const pin = moveToFirst.find((entry) => entry.id === row.id);
         if (pin && !sessionStartTimeOf(row)) {
-          return { ...row, sessionStartTime: pin.time };
+          return {
+            ...row,
+            sessionStartTime: pin.time,
+            ...(isShowBreakProgramType(row.programType) ? { breakStartTime: pin.time } : {}),
+          };
         }
         if (clearOrphans.has(row.id) && sessionStartTimeOf(row)) {
           return { ...row, sessionStartTime: undefined };
@@ -20281,8 +20326,23 @@ const RunOfShowPage: React.FC = () => {
                               setActiveJumpMenu(null);
                               setInsertRowPosition(schedule.findIndex(scheduleItem => scheduleItem.id === item.id));
                               setDelayBlockDay(item.day || selectedDay);
-                              setShowBreakLabel('Evening');
-                              setShowBreakStartTime('17:00');
+                              setShowBreakLabel('Afternoon');
+                              // Suggest end of this row (when morning would have ended) — operator can set later for a long break.
+                              {
+                                const idx = schedule.findIndex((scheduleItem) => scheduleItem.id === item.id);
+                                const startSec = parseBreakStartTimeToSeconds(calculateStartTime(idx));
+                                const durSec =
+                                  (Number(item.durationHours) || 0) * 3600 +
+                                  (Number(item.durationMinutes) || 0) * 60 +
+                                  (Number(item.durationSeconds) || 0);
+                                const suggested =
+                                  startSec != null
+                                    ? normalizeBreakStartTime(
+                                        formatScheduleClock(startSec + durSec, 'hm')
+                                      )
+                                    : '';
+                                setShowBreakStartTime(suggested || '14:30');
+                              }
                               setShowShowBreakModal(true);
                             }}
                             className="w-full px-4 py-2 text-left text-cyan-100 hover:bg-slate-600 flex items-center gap-2"
@@ -20439,17 +20499,22 @@ const RunOfShowPage: React.FC = () => {
                      title={isRowLockedByOther(item.id) ? rowEditorLabel(item.id) : undefined}
                    >
                    <div className="flex items-center gap-1">
-                     {/* Star: yellow = SHOW START (morning); cyan = session START after a Show Break */}
-                     {!isShowBreakProgramType(item.programType) && (
+                     {/* Star: yellow emoji for both morning SHOW START and post–Show Break session START
+                         (emoji keeps size/weight; CSS-colored ★ looked smaller than gold). */}
+                     {!isShowBreakProgramType(item.programType) && (() => {
+                       const fullIndex = schedule.findIndex((row) => row.id === item.id);
+                       const afterBreak = isIndexAfterShowBreak(schedule, fullIndex);
+                       const isMarked = afterBreak
+                         ? sessionStartCueId === item.id || !!item.isSessionStartCue
+                         : startCueId === item.id;
+                       return (
                      <button
                        onClick={async () => {
-                         const fullIndex = schedule.findIndex((row) => row.id === item.id);
-                         const afterBreak = isIndexAfterShowBreak(schedule, fullIndex);
                          if (isIndexFrozenByShowSection(schedule, fullIndex)) {
-                           alert('Morning offsets are frozen. Use the cyan session star on cues below the Show Break.');
+                           alert('Morning offsets are frozen. Use the session star on cues below the Show Break.');
                            return;
                          }
-                         // Rows after a Show Break always use the session ★ (not the yellow morning START).
+                         // Rows after a Show Break always use the session ★ (not the morning SHOW START).
                          if (afterBreak) {
                            const newId = sessionStartCueId === item.id ? null : item.id;
                            setSessionStartCueId(newId);
@@ -20518,31 +20583,22 @@ const RunOfShowPage: React.FC = () => {
                          }
                        }}
                        className={`w-7 h-7 flex items-center justify-center text-xl rounded transition-colors bg-slate-700 hover:bg-slate-600 ${
-                         (isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
-                          ? sessionStartCueId === item.id || !!item.isSessionStartCue
-                          : startCueId === item.id)
-                           ? (isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
-                             ? 'text-cyan-300'
-                             : 'text-yellow-400')
-                           : (isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
-                             ? 'text-slate-400 hover:text-cyan-300'
-                             : 'text-slate-400 hover:text-yellow-400')
+                         isMarked
+                           ? 'text-yellow-400'
+                           : 'text-slate-400 hover:text-yellow-400'
                        }`}
                        title={
-                         isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
-                           ? (sessionStartCueId === item.id || !!item.isSessionStartCue
+                         afterBreak
+                           ? (isMarked
                              ? 'Unmark session START'
                              : 'Mark as session START (after Show Break)')
-                           : (startCueId === item.id ? 'Unmark as SHOW START' : 'Mark as SHOW START')
+                           : (isMarked ? 'Unmark as SHOW START' : 'Mark as SHOW START')
                        }
                      >
-                       {(isIndexAfterShowBreak(schedule, schedule.findIndex((row) => row.id === item.id))
-                         ? sessionStartCueId === item.id || !!item.isSessionStartCue
-                         : startCueId === item.id)
-                         ? '⭐'
-                         : '☆'}
+                       {isMarked ? '⭐' : '☆'}
                      </button>
-                     )}
+                       );
+                     })()}
                      
                     <div className="flex">
                       <div className={`flex items-center px-1 py-1 border border-r-0 rounded-l text-white text-lg font-medium min-w-[40px] ${
@@ -20765,7 +20821,10 @@ const RunOfShowPage: React.FC = () => {
                 ) : (
                   getFilteredSchedule().map((item, index) => {
                     const originalIndex = schedule.findIndex((s) => s.id === item.id);
-                    const resume = showBreakResumeMirror(item, originalIndex >= 0 ? originalIndex : index);
+                    const isBreakRow = isShowBreakProgramType(item.programType);
+                    const resume = isBreakRow
+                      ? null
+                      : showBreakResumeMirror(item, originalIndex >= 0 ? originalIndex : index);
                     const inSection = isIndexInActiveShowSection(schedule, originalIndex);
                     return (
                       <div
@@ -20776,6 +20835,14 @@ const RunOfShowPage: React.FC = () => {
                           borderRight: '6px solid #475569',
                         }}
                       >
+                        {isBreakRow ? (
+                          <div
+                            className="flex h-full w-full items-center justify-center px-2 text-slate-500 text-sm"
+                            title="Show Break has no start time — set Session starts on the row, then times begin on the cue below"
+                          >
+                            —
+                          </div>
+                        ) : (
                         <StartTimeColumnCell
                           itemId={resume?.itemId ?? item.id}
                           index={resume?.index ?? (originalIndex >= 0 ? originalIndex : index)}
@@ -20804,6 +20871,7 @@ const RunOfShowPage: React.FC = () => {
                           }
                           className="border-r-0 h-full"
                         />
+                        )}
                       </div>
                     );
                   })
@@ -21191,6 +21259,16 @@ const RunOfShowPage: React.FC = () => {
                             : ''
                         }
                         resumeStartMirror={showBreakResumeMirror(item, originalIndex)}
+                        sessionResumeTime={
+                          isShowBreakProgramType(item.programType)
+                            ? sessionStartTimeOf(item) ||
+                              normalizeBreakStartTime(
+                                showBreakResumeMirror(item, originalIndex)?.clockLabel
+                              ) ||
+                              ''
+                            : ''
+                        }
+                        onSessionResumeTimeChange={updateShowBreakResumeTime}
                         programTypes={programTypes}
                         programTypeColors={programTypeColors}
                         schedule={schedule}
@@ -21668,19 +21746,31 @@ const RunOfShowPage: React.FC = () => {
             <div className="border-b border-slate-600 px-5 py-4">
               <h2 className="text-lg font-semibold text-white">Add Show Break</h2>
               <p className="mt-1 text-sm text-slate-300">
-                Splits this day into a new session. The next cue keeps its Start time and everything after it follows that cue.
+                Hard cut for a new session. Morning times freeze above; everything below restarts from the session clock you set (use a later time for a multi-hour lunch — Show Break itself has no duration).
               </p>
             </div>
-            <div className="p-5">
-              <label className="text-sm text-slate-200">
+            <div className="space-y-4 p-5">
+              <label className="block text-sm text-slate-200">
                 Session name
                 <input
                   type="text"
                   value={showBreakLabel}
                   onChange={(e) => setShowBreakLabel(e.target.value)}
                   className="mt-1 w-full rounded border border-slate-500 bg-slate-700 px-3 py-2 text-white focus:border-cyan-400 focus:outline-none"
-                  placeholder="Evening"
+                  placeholder="Afternoon"
                 />
+              </label>
+              <label className="block text-sm text-slate-200">
+                Next session starts at
+                <input
+                  type="time"
+                  value={showBreakStartTime}
+                  onChange={(e) => setShowBreakStartTime(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-500 bg-slate-700 px-3 py-2 text-white focus:border-cyan-400 focus:outline-none"
+                />
+                <span className="mt-1 block text-xs text-slate-400">
+                  Suggested from the end of the row above. Change this for a long break (e.g. 14:30 or 17:00). Cues below follow this clock.
+                </span>
               </label>
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-600 px-5 py-4">
