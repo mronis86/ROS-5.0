@@ -535,6 +535,44 @@ function scheduleItemSignature(item: any): string {
 
 type SessionRole = 'VIEWER' | 'EDITOR' | 'OPERATOR';
 
+/**
+ * ▾ after the label. Centered headers get a matching left spacer so the title
+ * stays optically centered; left-aligned headers (Segment Name) skip the spacer.
+ */
+function FormatToggleTitle({
+  children,
+  className = '',
+  align = 'center',
+}: {
+  children: React.ReactNode;
+  className?: string;
+  align?: 'center' | 'left';
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 ${
+        align === 'left' ? 'justify-start' : 'justify-center'
+      } ${className}`}
+    >
+      {align === 'center' ? (
+        <span
+          className="w-3.5 shrink-0 text-base font-bold leading-none text-transparent select-none"
+          aria-hidden
+        >
+          ▾
+        </span>
+      ) : null}
+      <span>{children}</span>
+      <span
+        className="w-3.5 shrink-0 text-base font-bold leading-none text-sky-300 select-none"
+        aria-hidden
+      >
+        ▾
+      </span>
+    </span>
+  );
+}
+
 function resolveSessionRole(
   role: string | null | undefined,
   user: { is_admin?: boolean; is_event_manager?: boolean } | null | undefined
@@ -19500,7 +19538,7 @@ const RunOfShowPage: React.FC = () => {
                     className="h-16 w-full bg-slate-700 border-b-3 border-slate-600 flex items-center justify-center cursor-pointer hover:bg-slate-600 transition-colors"
                     title={`Row number: ${rowNumberDisplayMode} (click for ${rowNumberDisplayMode === 'normal' ? 'small' : rowNumberDisplayMode === 'small' ? 'hidden' : 'normal'})`}
                   >
-                    <span className="text-white font-bold text-xs">#</span>
+                    <FormatToggleTitle className="text-white font-bold text-xs">#</FormatToggleTitle>
                   </button>
                 </div>
                 
@@ -19537,7 +19575,7 @@ const RunOfShowPage: React.FC = () => {
                       title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
                     >
                       <div className="text-center pointer-events-none">
-                        <div className="text-white font-bold">Start</div>
+                        <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
                         <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
                       </div>
                       <div
@@ -19567,7 +19605,7 @@ const RunOfShowPage: React.FC = () => {
                           title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
                         >
                           <div className="text-center pointer-events-none">
-                            <div className="text-white font-bold">Start</div>
+                            <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
                             <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
                           </div>
                           <div 
@@ -19625,7 +19663,7 @@ const RunOfShowPage: React.FC = () => {
                         >
                           <div className="text-left pointer-events-none min-w-0">
                             <div className="text-white font-bold flex items-center justify-start gap-1">
-                              Segment Name
+                              <FormatToggleTitle align="left">Segment Name</FormatToggleTitle>
                               {(currentUserRole === 'VIEWER' || currentUserRole === 'OPERATOR') && (
                                 <span className="text-yellow-400" title="Read-only for your role">🔒</span>
                               )}
@@ -20252,7 +20290,7 @@ const RunOfShowPage: React.FC = () => {
                 className="h-24 w-full bg-slate-700 border-b-3 border-slate-600 flex items-center justify-center cursor-pointer hover:bg-slate-600 transition-colors"
                 title={`Row number: ${rowNumberDisplayMode} (click for ${rowNumberDisplayMode === 'normal' ? 'small' : rowNumberDisplayMode === 'small' ? 'hidden' : 'normal'})`}
               >
-                <span className="text-white font-bold text-xs">#</span>
+                <FormatToggleTitle className="text-white font-bold text-xs">#</FormatToggleTitle>
               </button>
               
               {/* Row Numbers */}
@@ -20851,7 +20889,7 @@ const RunOfShowPage: React.FC = () => {
                   title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
                 >
                   <div className="text-center pointer-events-none">
-                    <div className="text-white font-bold">Start</div>
+                    <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
                     <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
                   </div>
                   <div
@@ -20943,7 +20981,7 @@ const RunOfShowPage: React.FC = () => {
                       title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
                     >
                       <div className="text-center pointer-events-none">
-                        <div className="text-white font-bold">Start</div>
+                        <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
                         <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
                       </div>
                       <div 
@@ -21001,7 +21039,7 @@ const RunOfShowPage: React.FC = () => {
                     >
                       <div className="text-left pointer-events-none min-w-0">
                         <div className="text-white font-bold flex items-center justify-start gap-1">
-                          Segment Name
+                          <FormatToggleTitle align="left">Segment Name</FormatToggleTitle>
                           {(currentUserRole === 'VIEWER' || currentUserRole === 'OPERATOR') && (
                             <span className="text-yellow-400" title="Read-only for your role">🔒</span>
                           )}
@@ -24748,7 +24786,7 @@ const RunOfShowPage: React.FC = () => {
                 </div>
                 <div className="text-base font-medium">
                   <div className="mb-2">
-                    <span className="textelmäß font-semibold">Scheduled Start: </span>
+                    <span className="font-semibold">Scheduled Start: </span>
                     <span className="text-xl font-bold">
                       {scheduledTime || (Object.keys(activeTimers).length > 0 && (() => {
                         const activeTimerId = parseInt(Object.keys(activeTimers)[0]);
@@ -24761,12 +24799,20 @@ const RunOfShowPage: React.FC = () => {
                     <span className="text-2xl font-bold">
                       {timeDifference >= 60 ? `${Math.floor(timeDifference / 60)}h ${timeDifference % 60}m` : `${timeDifference}m`}
                     </span>
-                    {timeStatus === 'early' 
-                      ? ` before CUE ${Object.keys(activeTimers).length > 0 ? (schedule.find(item => item.id === parseInt(Object.keys(activeTimers)[0]))?.customFields.cue || '0') : '0'} expected start`
-                      : timeStatus === 'late'
-                      ? ` after CUE ${Object.keys(activeTimers).length > 0 ? (schedule.find(item => item.id === parseInt(Object.keys(activeTimers)[0]))?.customFields.cue || '0') : '0'} expected start`
-                      : ' - Timing is on track'
-                    }
+                    {(() => {
+                      const activeId =
+                        Object.keys(activeTimers).length > 0
+                          ? parseInt(Object.keys(activeTimers)[0], 10)
+                          : NaN;
+                      const activeItem = Number.isFinite(activeId)
+                        ? schedule.find((item) => item.id === activeId)
+                        : null;
+                      const cueText =
+                        formatCueDisplay(activeItem?.customFields?.cue) || 'CUE';
+                      if (timeStatus === 'early') return ` before ${cueText} expected start`;
+                      if (timeStatus === 'late') return ` after ${cueText} expected start`;
+                      return ' - Timing is on track';
+                    })()}
                   </div>
                 </div>
               </div>
