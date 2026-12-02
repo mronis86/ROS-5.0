@@ -170,8 +170,12 @@ class RunOfShowInstance extends InstanceBase {
 
 	getAuthHeaders() {
 		const token = (this.config?.apiToken || '').trim()
-		if (!token) return {}
-		return { Authorization: `Bearer ${token}` }
+		const headers = {
+			// So Railway ops alerts can tell Companion apart from random node scrapers.
+			'User-Agent': 'ROS-Companion/1.4.4',
+		}
+		if (token) headers.Authorization = `Bearer ${token}`
+		return headers
 	}
 
 	usesInsecureTls() {
