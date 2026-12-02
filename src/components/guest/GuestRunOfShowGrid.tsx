@@ -31,7 +31,6 @@ import {
 import {
   clockModeFromStartView,
   cycleSegmentNameDisplayMode,
-  cycleStartTimeViewMode,
   formatScheduleClock,
   segmentNameDisplayModeLabel,
   startTimeViewModeLabel,
@@ -40,6 +39,7 @@ import {
 } from '../../lib/scheduleClockFormat';
 import { parseCustomColumnOrderKey } from '../../lib/rosColumnOrder';
 import StartTimeColumnCell from '../StartTimeColumnCell';
+import StartTimeViewModal from '../StartTimeViewModal';
 import DuplicateCueFlag from '../DuplicateCueFlag';
 import { buildDuplicateCueMap, duplicateCueTooltip } from '../../lib/cueDisplay';
 import {
@@ -165,9 +165,19 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
   const [segmentNameDisplayMode, setSegmentNameDisplayMode] = useState<SegmentNameDisplayMode>(
     loadGuestSegmentNameDisplayMode
   );
-  const [startTimeViewMode, setStartTimeViewMode] = useState<StartTimeViewMode>(
-    loadGuestStartTimeViewMode
-  );
+  const [startTimeViewMode, setStartTimeViewMode] = useState<StartTimeViewMode>(() => {
+    try {
+      if (!localStorage.getItem('rosStartTimeViewModeModalV1')) {
+        persistGuestStartTimeViewMode('full-hm');
+        localStorage.setItem('rosStartTimeViewModeModalV1', '1');
+        return 'full-hm';
+      }
+    } catch {
+      /* ignore */
+    }
+    return loadGuestStartTimeViewMode();
+  });
+  const [showStartTimeViewModal, setShowStartTimeViewModal] = useState(false);
   const startTimeDisplayMode = clockModeFromStartView(startTimeViewMode);
   const toggleSegmentNameDisplayMode = useCallback(() => {
     setSegmentNameDisplayMode((prev) => {
@@ -176,12 +186,15 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
       return next;
     });
   }, []);
-  const toggleStartTimeViewMode = useCallback(() => {
-    setStartTimeViewMode((prev) => {
-      const next = cycleStartTimeViewMode(prev);
-      persistGuestStartTimeViewMode(next);
-      return next;
-    });
+  const openStartTimeViewModal = useCallback(() => setShowStartTimeViewModal(true), []);
+  const applyStartTimeViewMode = useCallback((next: StartTimeViewMode) => {
+    setStartTimeViewMode(next);
+    persistGuestStartTimeViewMode(next);
+    try {
+      localStorage.setItem('rosStartTimeViewModeModalV1', '1');
+    } catch {
+      /* ignore */
+    }
   }, []);
   const columns = visibleColumns || GUEST_VISIBLE_COLUMNS;
   const startPinnedBesideCue = stickyStartColumn && columns.start;
@@ -445,9 +458,9 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
         ) : builtin === 'start' ? (
           <button
             type="button"
-            onClick={toggleStartTimeViewMode}
+            onClick={openStartTimeViewModal}
             className="w-full h-full px-1 text-center cursor-pointer hover:bg-slate-600/80 transition-colors"
-            title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+            title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} — click to choose view`}
           >
             <div className="text-white font-bold">Start</div>
             <div className="text-[10px] text-slate-400 leading-tight">
@@ -516,8 +529,8 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
                   width: GUEST_COLUMN_WIDTHS.start,
                   borderRight: '6px solid #475569',
                 }}
-                onClick={toggleStartTimeViewMode}
-                title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+                onClick={openStartTimeViewModal}
+                title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} — click to choose view`}
               >
                 <div className="text-center pointer-events-none">
                   <div className="text-white font-bold">Start</div>
@@ -708,6 +721,12 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
           })}
         </div>
       </div>
+      <StartTimeViewModal
+        open={showStartTimeViewModal}
+        value={startTimeViewMode}
+        onChange={applyStartTimeViewMode}
+        onClose={() => setShowStartTimeViewModal(false)}
+      />
     </div>
   );
 };

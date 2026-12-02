@@ -199,7 +199,6 @@ import {
 import {
   clockModeFromStartView,
   cycleSegmentNameDisplayMode,
-  cycleStartTimeViewMode,
   formatScheduleClock,
   parseStartTimeViewMode,
   segmentNameDisplayModeLabel,
@@ -207,6 +206,7 @@ import {
   type SegmentNameDisplayMode,
   type StartTimeViewMode,
 } from '../lib/scheduleClockFormat';
+import StartTimeViewModal from '../components/StartTimeViewModal';
 import {
   BUILTIN_COLUMN_LABELS,
   DEFAULT_ROS_VISIBLE_COLUMNS,
@@ -2559,9 +2559,15 @@ const RunOfShowPage: React.FC = () => {
     });
   };
 
-  // Start column: click header to cycle full / marked / over-under × h:mm / h:mm:ss
+  // Start column: click header opens view picker (default = full multi-line was + OT)
   const [startTimeViewMode, setStartTimeViewMode] = useState<StartTimeViewMode>(() => {
     try {
+      // One-time restore after click-cycling left many sessions on marked / over-under.
+      if (!localStorage.getItem('rosStartTimeViewModeModalV1')) {
+        localStorage.setItem('rosStartTimeViewMode', 'full-hm');
+        localStorage.setItem('rosStartTimeViewModeModalV1', '1');
+        return 'full-hm';
+      }
       return parseStartTimeViewMode(
         localStorage.getItem('rosStartTimeViewMode') ||
           localStorage.getItem('rosStartTimeDisplayMode')
@@ -2570,17 +2576,17 @@ const RunOfShowPage: React.FC = () => {
       return 'full-hm';
     }
   });
+  const [showStartTimeViewModal, setShowStartTimeViewModal] = useState(false);
   const startTimeDisplayMode = clockModeFromStartView(startTimeViewMode);
-  const toggleStartTimeDisplayMode = () => {
-    setStartTimeViewMode((prev) => {
-      const next = cycleStartTimeViewMode(prev);
-      try {
-        localStorage.setItem('rosStartTimeViewMode', next);
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
+  const openStartTimeViewModal = () => setShowStartTimeViewModal(true);
+  const applyStartTimeViewMode = (next: StartTimeViewMode) => {
+    setStartTimeViewMode(next);
+    try {
+      localStorage.setItem('rosStartTimeViewMode', next);
+      localStorage.setItem('rosStartTimeViewModeModalV1', '1');
+    } catch {
+      /* ignore */
+    }
   };
 
   // Segment Name: click header to toggle single-line truncate vs multi-line wrap
@@ -5036,6 +5042,11 @@ const RunOfShowPage: React.FC = () => {
             setLoadedCueDependents(dependentIds);
             setLastLoadedCueId(itemId);
           } else if (actualState === 'stopped') {
+            // LOAD/JUMP stop-all can briefly look "stopped" before the new cue is loaded.
+            if (suppressCompleteFromTimerStopRef.current) {
+              console.log('⏭️ Ignoring top-text stopped sync during LOAD/JUMP replace');
+              return;
+            }
             setActiveItemId(null);
             setLoadedItems({});
             setActiveTimers({});
@@ -5043,6 +5054,10 @@ const RunOfShowPage: React.FC = () => {
             setLastLoadedCueId(null);
           }
         } else {
+          if (suppressCompleteFromTimerStopRef.current) {
+            console.log('⏭️ Ignoring empty top-text sync during LOAD/JUMP replace');
+            return;
+          }
           setActiveItemId(null);
           setLoadedItems({});
           setActiveTimers({});
@@ -6127,6 +6142,11 @@ const RunOfShowPage: React.FC = () => {
         console.log('✅ Active timer loaded from API with accurate timing');
       } else {
         console.log('ℹ️ No active timer found in API - checking for recently completed cues');
+        // Between stop-all and loadCue persistence, API is empty — keep optimistic Load.
+        if (suppressCompleteFromTimerStopRef.current) {
+          console.log('⏭️ Ignoring empty active-timer sync during LOAD/JUMP replace');
+          return;
+        }
         setHybridTimerData((prev: any) => ({ ...prev, activeTimer: null }));
         
         // When no active timer, check if there were recently completed cues
@@ -8875,22 +8895,45 @@ const RunOfShowPage: React.FC = () => {
       });
       
       // Convert itemId to integer if it's a string
-      const numericItemId = typeof itemId === 'string' ? parseInt(itemId) : itemId;
+      const numericItemId =
+        typeof itemId === 'string' ? parseInt(itemId, 10) : Number(itemId);
       console.log('🔄 Numeric item ID:', numericItemId);
+      if (!Number.isFinite(numericItemId)) {
+        console.error('❌ loadCue: invalid item id', itemId);
+        return;
+      }
       
-      // OPTIMISTIC UI UPDATE - Show loaded state immediately
+      // OPTIMISTIC UI UPDATE - Show loaded state immediately (keep header + row buttons in sync)
       console.log('⚡ Optimistic UI update - showing loaded state immediately');
       setTimerProgress(prev => ({
         ...prev,
-        [itemId]: {
+        [numericItemId]: {
           elapsed: 0,
           total: totalSeconds,
           startedAt: null
         }
       }));
-      setActiveItemId(itemId);
+      setActiveItemId(numericItemId);
       // Note: loadedItems update will trigger useEffect that measures commit time
-      setLoadedItems(prev => ({ ...prev, [itemId]: true }));
+      setLoadedItems(prev => ({ ...prev, [numericItemId]: true }));
+      activeLoadedItemIdRef.current = numericItemId;
+      setHybridTimerData((prev: any) => ({
+        ...prev,
+        activeTimer: {
+          ...(prev?.activeTimer &&
+          Number(prev.activeTimer.item_id) === numericItemId
+            ? prev.activeTimer
+            : {}),
+          event_id: event.id,
+          item_id: numericItemId,
+          duration_seconds: totalSeconds,
+          elapsed_seconds: 0,
+          timer_state: 'loaded',
+          is_active: true,
+          is_running: false,
+          started_at: null,
+        },
+      }));
       
       // Calculate row number and cue display for database
       const currentIndex = schedule.findIndex(scheduleItem => scheduleItem.id === itemId);
@@ -11719,6 +11762,10 @@ const RunOfShowPage: React.FC = () => {
             // Clear local timer UI only. Do NOT mark completed here —
             // LOAD/JUMP replace and stop-all can arrive as stopped/inactive.
             // Explicit Stop marks via toggleTimer / completedCuesUpdated.
+            if (suppressCompleteFromTimerStopRef.current) {
+              console.log('⏭️ Ignoring timerUpdated clear during LOAD/JUMP replace:', numericItemId);
+              return;
+            }
             setHybridTimerData((prev) => (prev?.activeTimer == null ? prev : { ...prev, activeTimer: null }));
             setActiveItemId((prev) => (prev === numericItemId ? null : prev));
             setLastLoadedCueId((prev) => (prev === numericItemId ? null : prev));
@@ -11850,6 +11897,11 @@ const RunOfShowPage: React.FC = () => {
       },
       onTimerStopped: (data: any) => {
         if (data && data.event_id === event?.id) {
+          // stop-all from LOAD/JUMP must not wipe the cue we just (or are about to) load
+          if (suppressCompleteFromTimerStopRef.current) {
+            console.log('⏭️ Ignoring timerStopped during LOAD/JUMP replace');
+            return;
+          }
           const numericItemId = typeof data.item_id === 'string' ? parseInt(data.item_id, 10) : data.item_id;
           setHybridTimerData(prev => ({
             ...prev,
@@ -11873,6 +11925,11 @@ const RunOfShowPage: React.FC = () => {
       },
       onTimersStopped: (data: any) => {
         if (data && data.event_id === event?.id) {
+          // stop-all broadcast from LOAD/JUMP — keep the optimistic loaded cue
+          if (suppressCompleteFromTimerStopRef.current) {
+            console.log('⏭️ Ignoring timersStopped during LOAD/JUMP replace');
+            return;
+          }
           // Clear hybrid timer data when all stopped (ClockPage style)
           setHybridTimerData(prev => ({
             ...prev,
@@ -12049,24 +12106,24 @@ const RunOfShowPage: React.FC = () => {
           if (isStopped) {
             // Clear UI only — completing happens on explicit Stop (onTimerStopped / toggleTimer),
             // never on LOAD replace / stop-all echoes that look "stopped".
-            setHybridTimerData(prev => (
-              prev?.activeTimer == null ? prev : { ...prev, activeTimer: null }
-            ));
-            setActiveItemId(null);
-            setActiveTimers({});
-            console.log('✅ RunOfShow: Timer stopped via activeTimersUpdated (no complete)');
-          } else if (timerData.is_active === true) {
-            if (timerData.timer_state === 'running' || timerData.is_running === true) {
-              const runningParentId =
-                typeof timerData.item_id === 'string'
-                  ? parseInt(timerData.item_id, 10)
-                  : timerData.item_id;
-              if (runningParentId != null) clearQaSuppressForParent(runningParentId);
+            if (suppressCompleteFromTimerStopRef.current) {
+              console.log('⏭️ Ignoring activeTimersUpdated stop during LOAD/JUMP replace');
+            } else {
+              setHybridTimerData(prev => (
+                prev?.activeTimer == null ? prev : { ...prev, activeTimer: null }
+              ));
+              setActiveItemId(null);
+              setActiveTimers({});
+              console.log('✅ RunOfShow: Timer stopped via activeTimersUpdated (no complete)');
             }
+          } else if (timerData.is_active === true) {
+            const incomingId = normalizeScheduleItemId(timerData.item_id);
+            const isRunning =
+              timerData.timer_state === 'running' || timerData.is_running === true;
+            if (isRunning && incomingId != null) clearQaSuppressForParent(incomingId);
             noteCueActualStart(timerData);
             setHybridTimerData(prev => {
               const currentHybridTimer = prev?.activeTimer;
-              const incomingId = normalizeScheduleItemId(timerData.item_id);
               const incomingLoaded =
                 timerData.timer_state === 'loaded' ||
                 (timerData.is_running !== true && timerData.timer_state !== 'running');
@@ -12086,6 +12143,32 @@ const RunOfShowPage: React.FC = () => {
                 activeTimer: timerData
               };
             });
+            // Row Load/Start buttons key off activeItemId — keep them aligned with hybrid header.
+            if (incomingId != null) {
+              const loadedDelay =
+                !isRunning &&
+                isDelayProgramType(
+                  scheduleRef.current?.find((item) => item.id === incomingId)?.programType
+                );
+              const stealRunning =
+                !isRunning && loadedUpdateWouldStealRunning(incomingId);
+              if (!stealRunning && !loadedDelay) {
+                setActiveItemId((prev) => (prev === incomingId ? prev : incomingId));
+              }
+              setLoadedItems((prev) =>
+                prev[incomingId] ? prev : { ...prev, [incomingId]: true }
+              );
+              if (isRunning) {
+                setActiveTimers((prev) =>
+                  prev[incomingId] && Object.keys(prev).length === 1
+                    ? prev
+                    : { [incomingId]: true }
+                );
+              } else if (!stealRunning) {
+                setActiveTimers((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+              }
+              activeLoadedItemIdRef.current = incomingId;
+            }
             console.log('✅ RunOfShow: Active timer updated via WebSocket:', timerData);
           }
         } else {
@@ -19576,8 +19659,8 @@ const RunOfShowPage: React.FC = () => {
                         flex: `0 0 ${columnWidths.start}px`,
                         borderRight: '6px solid #475569',
                       }}
-                      onClick={toggleStartTimeDisplayMode}
-                      title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+                      onClick={openStartTimeViewModal}
+                      title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} — click to choose view`}
                     >
                       <div className="text-center pointer-events-none">
                         <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
@@ -19606,8 +19689,8 @@ const RunOfShowPage: React.FC = () => {
                         <div 
                           className="px-4 py-2 border-r border-slate-600 flex items-center justify-center flex-shrink-0 relative cursor-pointer hover:bg-slate-600/80 transition-colors"
                           style={colBox(columnWidths.start, 'start')}
-                          onClick={toggleStartTimeDisplayMode}
-                          title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+                          onClick={openStartTimeViewModal}
+                          title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} — click to choose view`}
                         >
                           <div className="text-center pointer-events-none">
                             <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
@@ -20890,8 +20973,8 @@ const RunOfShowPage: React.FC = () => {
                 <div
                   className="h-24 bg-slate-700 border-b-3 border-slate-600 flex items-center justify-center relative cursor-pointer hover:bg-slate-600 transition-colors min-w-0 w-full"
                   style={{ borderRight: '6px solid #475569' }}
-                  onClick={toggleStartTimeDisplayMode}
-                  title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+                  onClick={openStartTimeViewModal}
+                  title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} — click to choose view`}
                 >
                   <div className="text-center pointer-events-none">
                     <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
@@ -20983,8 +21066,8 @@ const RunOfShowPage: React.FC = () => {
                     <div 
                       className="px-4 py-2 border-r border-slate-600 flex items-center justify-center flex-shrink-0 relative cursor-pointer hover:bg-slate-600/80 transition-colors"
                       style={colBox(columnWidths.start, 'start')}
-                      onClick={toggleStartTimeDisplayMode}
-                      title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+                      onClick={openStartTimeViewModal}
+                      title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} — click to choose view`}
                     >
                       <div className="text-center pointer-events-none">
                         <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
@@ -21677,17 +21760,17 @@ const RunOfShowPage: React.FC = () => {
                                   console.error('🔥🔥🔥 loadCue failed:', error);
                                 }
                               }}
-                              disabled={isScheduleOnlyProgramType(item.programType) || activeItemId === item.id || currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR'}
+                              disabled={isScheduleOnlyProgramType(item.programType) || Number(activeItemId) === Number(item.id) || currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR'}
                               className={`px-3 py-1 rounded text-sm font-bold transition-colors ${
                                 isScheduleOnlyProgramType(item.programType) || currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR'
                                   ? 'bg-gray-500 text-gray-300 cursor-not-allowed'
-                                  : activeItemId === item.id
+                                  : Number(activeItemId) === Number(item.id)
                                     ? 'bg-blue-600 text-white cursor-default'
                                     : 'bg-slate-600 hover:bg-slate-500 text-white'
                               }`}
                               title={isScheduleOnlyProgramType(item.programType) ? 'This row only splits or holds the schedule' : currentUserRole === 'VIEWER' ? 'Viewers cannot load cues' : currentUserRole === 'EDITOR' ? 'Editors cannot load cues' : 'Load this cue'}
                             >
-                              {isScheduleOnlyProgramType(item.programType) ? 'BREAK' : activeItemId === item.id ? 'LOADED' : 'LOAD'}
+                              {isScheduleOnlyProgramType(item.programType) ? 'BREAK' : Number(activeItemId) === Number(item.id) ? 'LOADED' : 'LOAD'}
                             </button>
                             <button
                               onClick={async () => {
@@ -21697,21 +21780,21 @@ const RunOfShowPage: React.FC = () => {
                                 }
                                 await toggleTimer(item.id);
                               }}
-                              disabled={item.programType === 'Delay Block' || activeItemId !== item.id || (activeTimers[item.id] ? false : Object.keys(activeTimers).length > 0) || currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR'}
+                              disabled={item.programType === 'Delay Block' || Number(activeItemId) !== Number(item.id) || (activeTimers[item.id] || activeTimers[Number(item.id)] ? false : Object.keys(activeTimers).length > 0) || currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR'}
                               className={`px-3 py-1 rounded text-sm font-bold transition-colors ${
                                 item.programType === 'Delay Block' || currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR'
                                   ? 'bg-gray-500 text-gray-300 cursor-not-allowed'
-                                  : activeTimers[item.id]
+                                  : activeTimers[item.id] || activeTimers[Number(item.id)]
                                     ? isResolumeRunningRow
                                       ? 'bg-yellow-400 hover:bg-yellow-300 text-slate-900 font-bold'
                                       : 'bg-red-600 hover:bg-red-500 text-white'
-                                    : activeItemId === item.id && Object.keys(activeTimers).length === 0
+                                    : Number(activeItemId) === Number(item.id) && Object.keys(activeTimers).length === 0
                                     ? 'bg-green-600 hover:bg-green-500 text-white'
                                     : 'bg-slate-600 text-slate-400 cursor-not-allowed'
                               }`}
-                              title={item.programType === 'Delay Block' ? 'Delay Blocks do not run timers' : currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR' ? 'Only OPERATORs can start/stop timers' : (activeTimers[item.id] ? 'Stop timer' : 'Start timer')}
+                              title={item.programType === 'Delay Block' ? 'Delay Blocks do not run timers' : currentUserRole === 'VIEWER' || currentUserRole === 'EDITOR' ? 'Only OPERATORs can start/stop timers' : (activeTimers[item.id] || activeTimers[Number(item.id)] ? 'Stop timer' : 'Start timer')}
                             >
-                              {activeTimers[item.id] ? 'STOP' : 'START'}
+                              {activeTimers[item.id] || activeTimers[Number(item.id)] ? 'STOP' : 'START'}
                             </button>
                           </>
                         ) : (
@@ -21783,6 +21866,12 @@ const RunOfShowPage: React.FC = () => {
           </div>
         </div>
       </div>
+      <StartTimeViewModal
+        open={showStartTimeViewModal}
+        value={startTimeViewMode}
+        onChange={applyStartTimeViewMode}
+        onClose={() => setShowStartTimeViewModal(false)}
+      />
       {showDelayBlockModal && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-lg border border-slate-600 bg-slate-800 shadow-2xl">
