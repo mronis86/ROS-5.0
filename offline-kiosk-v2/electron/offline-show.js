@@ -4,6 +4,7 @@ const fs = require('fs');
 const http = require('http');
 const { offlineShowRoot, nodeCommand, bundledNodeExe } = require('./runtime-paths');
 const { loadStoredToken, saveStoredToken, clearStoredToken } = require('./token-store');
+const { loadStationLabel, saveStationLabel } = require('./station-store');
 
 const OFFLINE_SHOW_URL = 'http://127.0.0.1:3004';
 const HEALTH_PATH = '/health';
@@ -356,6 +357,81 @@ async function clearRailwayToken() {
   }
 }
 
+async function getStationLabelStatus() {
+  const local = loadStationLabel();
+  if (!(await isRunning())) {
+    return { ...local, hostname: require('os').hostname() };
+  }
+  try {
+    const remote = await requestJson('/api/station-label', { timeoutMs: 8000 });
+    return {
+      label: remote?.label || local.label || '',
+      configured: Boolean(remote?.label || local.label),
+      hostname: remote?.hostname || require('os').hostname(),
+    };
+  } catch {
+    return { ...local, hostname: require('os').hostname() };
+  }
+}
+
+async function setKioskStationLabel(label) {
+  const saved = saveStationLabel(label);
+  if (!(await isRunning())) {
+    return { ...saved, hostname: require('os').hostname(), pending: true };
+  }
+  try {
+    const remote = await requestJson('/api/station-label', {
+      method: 'PUT',
+      body: { label: saved.label },
+      timeoutMs: 8000,
+    });
+    return {
+      label: remote?.label || saved.label,
+      configured: Boolean(remote?.label || saved.label),
+      hostname: remote?.hostname || require('os').hostname(),
+      pending: false,
+    };
+  } catch (e) {
+    return {
+      ...saved,
+      hostname: require('os').hostname(),
+      pending: true,
+      warning: e instanceof Error ? e.message : 'Station label saved on kiosk; Offline Show apply pending',
+    };
+  }
+}
+
+async function applyPendingStationLabel() {
+  const local = loadStationLabel();
+  if (!local.configured) return { ok: true, applied: false, station: local };
+  if (!(await isRunning())) {
+    return { ok: false, applied: false, error: 'Offline Show is not running', station: local };
+  }
+  try {
+    const remote = await requestJson('/api/station-label', {
+      method: 'PUT',
+      body: { label: local.label },
+      timeoutMs: 8000,
+    });
+    return {
+      ok: true,
+      applied: true,
+      station: {
+        label: remote?.label || local.label,
+        configured: Boolean(remote?.label || local.label),
+        hostname: remote?.hostname || require('os').hostname(),
+      },
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      applied: false,
+      error: e instanceof Error ? e.message : 'Could not apply station label',
+      station: local,
+    };
+  }
+}
+
 /** After Offline Show is up, push any locally saved token into its SQLite. */
 async function applyPendingRailwayToken() {
   const stored = loadStoredToken();
@@ -447,6 +523,11 @@ async function prepareEvents({
     else if (pending?.error) notes.push(`Token apply: ${pending.error}`);
   } catch (e) {
     notes.push(e instanceof Error ? e.message : 'Token apply failed');
+  }
+  try {
+    await applyPendingStationLabel();
+  } catch {
+    /* non-fatal */
   }
 
   try {
@@ -622,6 +703,7 @@ function spawnWithNode(root) {
     ...process.env,
     OFFLINE_PORT: '3004',
     PORT: '3004',
+    OFFLINE_CLIENT_MODULE: 'kiosk',
     OFFLINE_SHOW_LOG_DIR: logDir,
     // Prefer bundled Node's directory on PATH for any child tools
     PATH: bundledNodeExe()
@@ -654,6 +736,11 @@ function spawnWithNode(root) {
 async function startOfflineShow() {
   const finishStart = async ({ alreadyRunning }) => {
     const pending = await applyPendingRailwayToken();
+    try {
+      await applyPendingStationLabel();
+    } catch {
+      /* non-fatal */
+    }
     let cloudMode = null;
     let connectivity = null;
     const token = mergeTokenStatus(pending?.token || null);
@@ -976,6 +1063,9 @@ module.exports = {
   saveRailwayToken,
   clearRailwayToken,
   applyPendingRailwayToken,
+  getStationLabelStatus,
+  setKioskStationLabel,
+  applyPendingStationLabel,
   getStoredTokenStatus,
   syncFromCloud,
   prepareEvents,

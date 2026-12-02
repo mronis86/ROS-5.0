@@ -21,15 +21,22 @@ import {
   GUEST_STICKY_START_LEFT_PX,
   guestColumnFlexOrderMap,
   loadGuestSegmentNameDisplayMode,
+  loadGuestStartTimeViewMode,
   normalizeGuestColumnOrderWithCustom,
   persistGuestSegmentNameDisplayMode,
+  persistGuestStartTimeViewMode,
   type GuestScrollColumn,
   type GuestVisibleColumns,
 } from '../../lib/guestColumnPrefs';
 import {
+  clockModeFromStartView,
   cycleSegmentNameDisplayMode,
+  cycleStartTimeViewMode,
+  formatScheduleClock,
   segmentNameDisplayModeLabel,
+  startTimeViewModeLabel,
   type SegmentNameDisplayMode,
+  type StartTimeViewMode,
 } from '../../lib/scheduleClockFormat';
 import { parseCustomColumnOrderKey } from '../../lib/rosColumnOrder';
 import StartTimeColumnCell from '../StartTimeColumnCell';
@@ -49,7 +56,6 @@ import {
 import { resolveScheduleCueLabel } from '../../lib/cueDisplay';
 import { computeLiveStartAnchor } from '../../lib/liveStartProjection';
 import { eventLocalSecondsOfDay, resolveShowTimezone } from '../../lib/eventLocalClock';
-import { formatScheduleClock } from '../../lib/scheduleClockFormat';
 import { parseClockToSeconds } from '../../lib/timedMarker';
 import type { GuestActiveTimer, GuestStartTiming } from '../../lib/eventGuestLinks';
 import { EMPTY_GUEST_START_TIMING } from '../../lib/eventGuestLinks';
@@ -159,10 +165,21 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
   const [segmentNameDisplayMode, setSegmentNameDisplayMode] = useState<SegmentNameDisplayMode>(
     loadGuestSegmentNameDisplayMode
   );
+  const [startTimeViewMode, setStartTimeViewMode] = useState<StartTimeViewMode>(
+    loadGuestStartTimeViewMode
+  );
+  const startTimeDisplayMode = clockModeFromStartView(startTimeViewMode);
   const toggleSegmentNameDisplayMode = useCallback(() => {
     setSegmentNameDisplayMode((prev) => {
       const next = cycleSegmentNameDisplayMode(prev);
       persistGuestSegmentNameDisplayMode(next);
+      return next;
+    });
+  }, []);
+  const toggleStartTimeViewMode = useCallback(() => {
+    setStartTimeViewMode((prev) => {
+      const next = cycleStartTimeViewMode(prev);
+      persistGuestStartTimeViewMode(next);
       return next;
     });
   }, []);
@@ -211,8 +228,15 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
 
   const calculateStartTime = useCallback(
     (index: number): string =>
-      calculateScheduleStartTime(schedule, index, masterStartTime, dayStartTimes, indentedCues),
-    [schedule, masterStartTime, dayStartTimes, indentedCues]
+      calculateScheduleStartTime(
+        schedule,
+        index,
+        masterStartTime,
+        dayStartTimes,
+        indentedCues,
+        startTimeDisplayMode
+      ),
+    [schedule, masterStartTime, dayStartTimes, indentedCues, startTimeDisplayMode]
   );
 
   const liveStartAnchor = useMemo(() => {
@@ -286,6 +310,7 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
       liveOffsetMinutes: liveStartAnchor?.offsetMinutes ?? null,
       liveAnchorIndex: liveStartAnchor?.anchorIndex ?? null,
       liveAnchorDay: liveStartAnchor?.day ?? null,
+      displayMode: startTimeDisplayMode,
     }),
     [
       masterStartTime,
@@ -295,6 +320,7 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
       timing.startCueId,
       timing.showStartOvertime,
       liveStartAnchor,
+      startTimeDisplayMode,
     ]
   );
 
@@ -324,7 +350,7 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
     const tz = resolveShowTimezone(timing.timezone);
     const add = (id: number, ms: number) => {
       if (!Number.isFinite(id) || !Number.isFinite(ms) || new Date(ms).getUTCFullYear() >= 2090) return;
-      out[id] = formatScheduleClock(eventLocalSecondsOfDay(ms, tz));
+      out[id] = formatScheduleClock(eventLocalSecondsOfDay(ms, tz), startTimeDisplayMode);
     };
     for (const [id, ms] of Object.entries(actualStartMs)) add(Number(id), ms);
     if (
@@ -336,7 +362,7 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
       if (!out[liveId]) add(liveId, new Date(activeTimer.startedAt).getTime());
     }
     return out;
-  }, [showMode, timing.timezone, actualStartMs, activeTimer]);
+  }, [showMode, timing.timezone, actualStartMs, activeTimer, startTimeDisplayMode]);
 
   const getRowHeight = useCallback(
     (
@@ -416,6 +442,18 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
             <div className="text-white font-bold">Segment Name</div>
             <div className="text-[10px] text-slate-400">{segmentNameDisplayModeLabel(segmentNameDisplayMode)}</div>
           </button>
+        ) : builtin === 'start' ? (
+          <button
+            type="button"
+            onClick={toggleStartTimeViewMode}
+            className="w-full h-full px-1 text-center cursor-pointer hover:bg-slate-600/80 transition-colors"
+            title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
+          >
+            <div className="text-white font-bold">Start</div>
+            <div className="text-[10px] text-slate-400 leading-tight">
+              {startTimeViewModeLabel(startTimeViewMode)}
+            </div>
+          </button>
         ) : (
           <span className="text-white font-bold">
             {builtin === 'programType'
@@ -470,16 +508,24 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
               <span className="text-white font-bold text-lg">CUE</span>
             </div>
             {startPinnedBesideCue && (
-              <div
-                className={`${headerCell} sticky z-40 px-2`}
+              <button
+                type="button"
+                className={`${headerCell} sticky z-40 px-2 cursor-pointer hover:bg-slate-600 transition-colors`}
                 style={{
                   left: GUEST_STICKY_START_LEFT_PX,
                   width: GUEST_COLUMN_WIDTHS.start,
                   borderRight: '6px solid #475569',
                 }}
+                onClick={toggleStartTimeViewMode}
+                title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
               >
-                <span className="text-white font-bold">Start</span>
-              </div>
+                <div className="text-center pointer-events-none">
+                  <div className="text-white font-bold">Start</div>
+                  <div className="text-[10px] text-slate-400 leading-tight">
+                    {startTimeViewModeLabel(startTimeViewMode)}
+                  </div>
+                </div>
+              </button>
             )}
             {orderedKeys.map((key) => renderScrollHeader(key))}
           </div>
@@ -606,6 +652,7 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
                       calculateStartTimeWithOvertime={calculateStartTimeWithOvertime}
                       isTimedMarker={item.isTimedMarker === true}
                       markerTimeMode={item.markerTimeMode === 'absolute' ? 'absolute' : 'offset'}
+                      viewMode={startTimeViewMode}
                       className={`border-r-0 h-full ${rowBg}`}
                     />
                   </div>
@@ -649,6 +696,7 @@ const GuestRunOfShowGrid: React.FC<GuestRunOfShowGridProps> = ({
                   setShowViewSpeakersModal={noop}
                   onViewSegmentDetail={onViewSegmentDetail}
                   segmentNameDisplayMode={segmentNameDisplayMode}
+                  startTimeViewMode={startTimeViewMode}
                   segmentSpellingMode={segmentSpellingMode}
                   onSegmentSpellingPatch={onSegmentSpellingPatch}
                   customColumns={customColumns}

@@ -11,6 +11,7 @@ const {
 	isAuthStopPollingError,
 	httpStatusFromError,
 } = require('./tlsFetch')
+const { buildCompanionIdentityHeaders } = require('./clientIdentity')
 const {
 	normalizeDsmLayoutMode,
 	normalizeDsmStillMode,
@@ -169,13 +170,13 @@ class RunOfShowInstance extends InstanceBase {
 	}
 
 	getAuthHeaders() {
-		const token = (this.config?.apiToken || '').trim()
-		const headers = {
-			// So Railway ops alerts can tell Companion apart from random node scrapers.
-			'User-Agent': 'ROS-Companion/1.4.4',
-		}
-		if (token) headers.Authorization = `Bearer ${token}`
-		return headers
+		return buildCompanionIdentityHeaders({
+			moduleId: 'runofshow',
+			moduleVersion: MODULE_VERSION,
+			stationLabel: this.config?.stationLabel,
+			eventId: this.config?.eventId,
+			apiToken: this.config?.apiToken,
+		})
 	}
 
 	usesInsecureTls() {
@@ -754,6 +755,15 @@ class RunOfShowInstance extends InstanceBase {
 				label: 'API Token (required on Railway)',
 				width: 12,
 				tooltip: 'Integration token from Admin → Integration API tokens (read + control). Required when Railway REQUIRE_API_AUTH is enabled.',
+			},
+			{
+				type: 'textinput',
+				id: 'stationLabel',
+				label: 'Station nickname (for API alerts)',
+				width: 12,
+				default: '',
+				tooltip:
+					'Optional. Shown in Resend ops emails when a token fails (e.g. "FOH Companion"). Windows hostname is also sent automatically.',
 			},
 			{
 				type: 'checkbox',

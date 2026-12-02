@@ -39,6 +39,7 @@ const LOCAL_EXACT = new Set([
   '/api/reconnect-push',
   '/api/lan-info',
   '/api/railway-api-token',
+  '/api/station-label',
 ]);
 
 const LOCAL_PREFIXES = ['/api/dev/'];

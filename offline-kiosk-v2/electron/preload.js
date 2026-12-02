@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('kiosk', {
   setCloudMode: (payload) => ipcRenderer.invoke('kiosk:setCloudMode', payload),
   saveRailwayToken: (payload) => ipcRenderer.invoke('kiosk:saveRailwayToken', payload),
   clearRailwayToken: () => ipcRenderer.invoke('kiosk:clearRailwayToken'),
+  getStationLabel: () => ipcRenderer.invoke('kiosk:getStationLabel'),
+  saveStationLabel: (payload) => ipcRenderer.invoke('kiosk:saveStationLabel', payload),
   syncFromCloud: (payload) => ipcRenderer.invoke('kiosk:syncFromCloud', payload || {}),
   setOutputArmed: (payload) => ipcRenderer.invoke('kiosk:setOutputArmed', payload),
   openDisplayPreview: (payload) => ipcRenderer.invoke('kiosk:openDisplayPreview', payload),

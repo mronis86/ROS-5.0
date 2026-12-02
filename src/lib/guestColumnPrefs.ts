@@ -1,6 +1,10 @@
 import { GUEST_VISIBLE_COLUMNS } from './guestRosHelpers';
 import { customColumnOrderKey } from './rosColumnOrder';
-import type { SegmentNameDisplayMode } from './scheduleClockFormat';
+import {
+  parseStartTimeViewMode,
+  type SegmentNameDisplayMode,
+  type StartTimeViewMode,
+} from './scheduleClockFormat';
 
 export type GuestVisibleColumns = typeof GUEST_VISIBLE_COLUMNS;
 
@@ -38,6 +42,7 @@ export const GUEST_COLUMN_ORDER_STORAGE_KEY = 'guest-column-order';
 export const CREATIVE_COLUMN_ORDER_STORAGE_KEY = 'creative-column-order';
 export const GUEST_COLUMN_FILTER_STORAGE_KEY = 'guest-event-columns';
 export const GUEST_SEGMENT_NAME_DISPLAY_STORAGE_KEY = 'guest-segment-name-display';
+export const GUEST_START_TIME_VIEW_STORAGE_KEY = 'guest-start-time-view';
 
 export function loadGuestSegmentNameDisplayMode(): SegmentNameDisplayMode {
   try {
@@ -52,6 +57,22 @@ export function loadGuestSegmentNameDisplayMode(): SegmentNameDisplayMode {
 export function persistGuestSegmentNameDisplayMode(mode: SegmentNameDisplayMode): void {
   try {
     localStorage.setItem(GUEST_SEGMENT_NAME_DISPLAY_STORAGE_KEY, mode);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadGuestStartTimeViewMode(): StartTimeViewMode {
+  try {
+    return parseStartTimeViewMode(localStorage.getItem(GUEST_START_TIME_VIEW_STORAGE_KEY));
+  } catch {
+    return 'full-hm';
+  }
+}
+
+export function persistGuestStartTimeViewMode(mode: StartTimeViewMode): void {
+  try {
+    localStorage.setItem(GUEST_START_TIME_VIEW_STORAGE_KEY, mode);
   } catch {
     /* ignore */
   }

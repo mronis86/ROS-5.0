@@ -4,6 +4,17 @@ const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
 const { rosApiFetch } = require('./tlsFetch')
+const { buildCompanionIdentityHeaders } = require('./clientIdentity')
+const path = require('path')
+function readModuleVersion() {
+	try {
+		const pkg = require(path.join(__dirname, '..', 'package.json'))
+		return String(pkg?.version || '').trim() || 'unknown'
+	} catch {
+		return 'unknown'
+	}
+}
+const MODULE_VERSION = readModuleVersion()
 const {
 	positionAddress,
 	connectAddress,
@@ -266,7 +277,13 @@ class RunOfShowResolumeInstance extends InstanceBase {
 		const baseUrl = this.getApiUrl()
 		const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`
 		const token = (this.config?.apiToken || '').trim()
-		const auth = token ? { Authorization: `Bearer ${token}` } : {}
+		const auth = buildCompanionIdentityHeaders({
+			moduleId: 'resolume',
+			moduleVersion: MODULE_VERSION,
+			stationLabel: this.config?.stationLabel,
+			eventId: this.config?.eventId,
+			apiToken: token,
+		})
 		const insecure = this.config?.tlsInsecure === true || this.config?.tlsInsecure === 'true'
 		if (insecure) {
 			return rosApiFetch(
@@ -1033,6 +1050,15 @@ class RunOfShowResolumeInstance extends InstanceBase {
 				width: 12,
 				default: '',
 				tooltip: 'Same Integration token as the main Run of Show Companion module.',
+			},
+			{
+				type: 'textinput',
+				id: 'stationLabel',
+				label: 'Station nickname (for API alerts)',
+				width: 12,
+				default: '',
+				tooltip:
+					'Optional. Shown in Resend ops emails when a token fails (e.g. "FOH Resolume"). Windows hostname is also sent automatically.',
 			},
 			{
 				type: 'checkbox',

@@ -11,6 +11,7 @@ const { registerRoutes } = require('./routes');
 const { getCloudMode } = require('./cloud-mode');
 const { configureRailwayClient } = require('./railway-client');
 const { getRailwayApiToken } = require('./railway-api-token');
+const { getStationLabel } = require('./station-label');
 const { createRailwaySocketBridge } = require('./railway-socket-bridge');
 const { formatLanUrls, getLanIPv4Addresses } = require('./lan-addresses');
 
@@ -35,6 +36,11 @@ async function start() {
   const db = initDb();
   configureRailwayClient({
     getToken: () => getRailwayApiToken(db),
+    getStationLabel: () => getStationLabel(db),
+    clientModule:
+      String(process.env.OFFLINE_CLIENT_MODULE || '').trim().toLowerCase() === 'kiosk'
+        ? 'kiosk'
+        : 'offline-show',
   });
   const app = express();
   const server = http.createServer(app);

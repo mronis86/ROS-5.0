@@ -74,9 +74,18 @@ Manual:
 3. Optional WebLinked: npm run sync:weblinked
 `;
 
-const output = fs.createWriteStream(zipPath);
+const tmpZipPath = path.join(
+  publicDir,
+  `offline-kiosk-v5.${process.pid}.${Date.now()}.tmp.zip`
+);
+const output = fs.createWriteStream(tmpZipPath);
 output.on('error', (err) => {
   console.warn(`Skipping offline-kiosk zip rewrite (${err.message}). Keeping the existing file.`);
+  try {
+    fs.unlinkSync(tmpZipPath);
+  } catch {
+    /* ignore */
+  }
   process.exit(0);
 });
 const archive = archiver('zip', { zlib: { level: 9 } });
@@ -116,6 +125,23 @@ for (const name of ['README.md', '.gitkeep', 'BUNDLE.txt']) {
 archive.finalize();
 
 output.on('close', () => {
+  try {
+    if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+  } catch (err) {
+    console.warn(`Could not replace ${path.basename(zipPath)} (${err.message}); leaving ${path.basename(tmpZipPath)}`);
+    return;
+  }
+  try {
+    fs.renameSync(tmpZipPath, zipPath);
+  } catch (err) {
+    try {
+      fs.copyFileSync(tmpZipPath, zipPath);
+      fs.unlinkSync(tmpZipPath);
+    } catch (err2) {
+      console.warn(`Could not move temp zip into place (${err2.message})`);
+      return;
+    }
+  }
   const mb = (archive.pointer() / (1024 * 1024)).toFixed(1);
   console.log(`Created public/${path.basename(zipPath)} (${mb} MB)`);
   const installSrc = path.join(sourcePath, 'launcher', 'install-offline-kiosk.bat');

@@ -197,13 +197,15 @@ import {
   timedMarkerPersistFields,
 } from '../lib/timedMarker';
 import {
+  clockModeFromStartView,
   cycleSegmentNameDisplayMode,
-  cycleStartTimeDisplayMode,
+  cycleStartTimeViewMode,
   formatScheduleClock,
+  parseStartTimeViewMode,
   segmentNameDisplayModeLabel,
-  startTimeDisplayModeLabel,
+  startTimeViewModeLabel,
   type SegmentNameDisplayMode,
-  type StartTimeDisplayMode,
+  type StartTimeViewMode,
 } from '../lib/scheduleClockFormat';
 import {
   BUILTIN_COLUMN_LABELS,
@@ -2557,20 +2559,23 @@ const RunOfShowPage: React.FC = () => {
     });
   };
 
-  // Start column: click header to toggle h:mm vs h:mm:ss
-  const [startTimeDisplayMode, setStartTimeDisplayMode] = useState<StartTimeDisplayMode>(() => {
+  // Start column: click header to cycle full / marked / over-under × h:mm / h:mm:ss
+  const [startTimeViewMode, setStartTimeViewMode] = useState<StartTimeViewMode>(() => {
     try {
-      const saved = localStorage.getItem('rosStartTimeDisplayMode');
-      return saved === 'hms' ? 'hms' : 'hm';
+      return parseStartTimeViewMode(
+        localStorage.getItem('rosStartTimeViewMode') ||
+          localStorage.getItem('rosStartTimeDisplayMode')
+      );
     } catch {
-      return 'hm';
+      return 'full-hm';
     }
   });
+  const startTimeDisplayMode = clockModeFromStartView(startTimeViewMode);
   const toggleStartTimeDisplayMode = () => {
-    setStartTimeDisplayMode((prev) => {
-      const next = cycleStartTimeDisplayMode(prev);
+    setStartTimeViewMode((prev) => {
+      const next = cycleStartTimeViewMode(prev);
       try {
-        localStorage.setItem('rosStartTimeDisplayMode', next);
+        localStorage.setItem('rosStartTimeViewMode', next);
       } catch {
         /* ignore */
       }
@@ -19572,11 +19577,11 @@ const RunOfShowPage: React.FC = () => {
                         borderRight: '6px solid #475569',
                       }}
                       onClick={toggleStartTimeDisplayMode}
-                      title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
+                      title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
                     >
                       <div className="text-center pointer-events-none">
                         <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
-                        <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
+                        <div className="text-[10px] text-slate-400 leading-tight">{startTimeViewModeLabel(startTimeViewMode)}</div>
                       </div>
                       <div
                         className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-blue-500 opacity-0 hover:opacity-100 transition-opacity"
@@ -19602,11 +19607,11 @@ const RunOfShowPage: React.FC = () => {
                           className="px-4 py-2 border-r border-slate-600 flex items-center justify-center flex-shrink-0 relative cursor-pointer hover:bg-slate-600/80 transition-colors"
                           style={colBox(columnWidths.start, 'start')}
                           onClick={toggleStartTimeDisplayMode}
-                          title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
+                          title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
                         >
                           <div className="text-center pointer-events-none">
                             <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
-                            <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
+                            <div className="text-[10px] text-slate-400 leading-tight">{startTimeViewModeLabel(startTimeViewMode)}</div>
                           </div>
                           <div 
                             className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-blue-500 opacity-0 hover:opacity-100 transition-opacity"
@@ -20886,11 +20891,11 @@ const RunOfShowPage: React.FC = () => {
                   className="h-24 bg-slate-700 border-b-3 border-slate-600 flex items-center justify-center relative cursor-pointer hover:bg-slate-600 transition-colors min-w-0 w-full"
                   style={{ borderRight: '6px solid #475569' }}
                   onClick={toggleStartTimeDisplayMode}
-                  title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
+                  title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
                 >
                   <div className="text-center pointer-events-none">
                     <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
-                    <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
+                    <div className="text-[10px] text-slate-400 leading-tight">{startTimeViewModeLabel(startTimeViewMode)}</div>
                   </div>
                   <div
                     className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-blue-500 opacity-0 hover:opacity-100 transition-opacity"
@@ -20958,6 +20963,7 @@ const RunOfShowPage: React.FC = () => {
                           onEditTimedMarker={
                             item.isTimedMarker ? () => editTimedMarkerTime(item.id) : undefined
                           }
+                          viewMode={startTimeViewMode}
                           className="border-r-0 h-full"
                         />
                         )}
@@ -20978,11 +20984,11 @@ const RunOfShowPage: React.FC = () => {
                       className="px-4 py-2 border-r border-slate-600 flex items-center justify-center flex-shrink-0 relative cursor-pointer hover:bg-slate-600/80 transition-colors"
                       style={colBox(columnWidths.start, 'start')}
                       onClick={toggleStartTimeDisplayMode}
-                      title={`Start time: ${startTimeDisplayModeLabel(startTimeDisplayMode)} (click for ${startTimeDisplayModeLabel(cycleStartTimeDisplayMode(startTimeDisplayMode))})`}
+                      title={`Start: ${startTimeViewModeLabel(startTimeViewMode)} (click for ${startTimeViewModeLabel(cycleStartTimeViewMode(startTimeViewMode))})`}
                     >
                       <div className="text-center pointer-events-none">
                         <FormatToggleTitle className="text-white font-bold">Start</FormatToggleTitle>
-                        <div className="text-[10px] text-slate-400">{startTimeDisplayModeLabel(startTimeDisplayMode)}</div>
+                        <div className="text-[10px] text-slate-400 leading-tight">{startTimeViewModeLabel(startTimeViewMode)}</div>
                       </div>
                       <div 
                         className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-blue-500 opacity-0 hover:opacity-100 transition-opacity"
@@ -21405,6 +21411,7 @@ const RunOfShowPage: React.FC = () => {
                         calculateStartTimeWithOvertime={calculateStartTimeWithOvertime}
                         calculateStartTime={calculateStartTime}
                         segmentNameDisplayMode={segmentNameDisplayMode}
+                        startTimeViewMode={startTimeViewMode}
                         showMode={isIndexFrozenByShowSection(schedule, originalIndex) ? 'rehearsal' : showMode}
                         originalDuration={originalDurations[item.id]}
                         showWasUnderDuration={showMode === 'in-show' && trackWasDurations}

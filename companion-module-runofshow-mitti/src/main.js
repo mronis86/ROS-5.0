@@ -4,6 +4,17 @@ const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
 const { rosApiFetch } = require('./tlsFetch')
+const { buildCompanionIdentityHeaders } = require('./clientIdentity')
+const path = require('path')
+function readModuleVersion() {
+	try {
+		const pkg = require(path.join(__dirname, '..', 'package.json'))
+		return String(pkg?.version || '').trim() || 'unknown'
+	} catch {
+		return 'unknown'
+	}
+}
+const MODULE_VERSION = readModuleVersion()
 const {
 	FEEDBACK,
 	cueSelectAddress,
@@ -127,9 +138,13 @@ class RunOfShowMittiInstance extends InstanceBase {
 	}
 
 	getAuthHeaders() {
-		const token = (this.config?.apiToken || '').trim()
-		if (!token) return {}
-		return { Authorization: `Bearer ${token}` }
+		return buildCompanionIdentityHeaders({
+			moduleId: 'mitti',
+			moduleVersion: MODULE_VERSION,
+			stationLabel: this.config?.stationLabel,
+			eventId: this.config?.eventId,
+			apiToken: this.config?.apiToken,
+		})
 	}
 
 	getOscListenPort() {
@@ -1495,6 +1510,15 @@ class RunOfShowMittiInstance extends InstanceBase {
 				default: '',
 				tooltip:
 					'Same Bearer token as the main Run of Show Companion module. Needed for indented-cues / active-timers / calendar-events when API auth is on. Cue list itself can load without it.',
+			},
+			{
+				type: 'textinput',
+				id: 'stationLabel',
+				label: 'Station nickname (for API alerts)',
+				width: 12,
+				default: '',
+				tooltip:
+					'Optional. Shown in Resend ops emails when a token fails (e.g. "FOH Mitti"). Windows hostname is also sent automatically.',
 			},
 			{
 				type: 'checkbox',

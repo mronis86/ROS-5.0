@@ -895,6 +895,24 @@ ipcMain.handle('kiosk:clearRailwayToken', async () => {
   }
 });
 
+ipcMain.handle('kiosk:getStationLabel', async () => {
+  try {
+    const station = await offlineShow.getStationLabelStatus();
+    return { ok: true, station };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Station label read failed' };
+  }
+});
+
+ipcMain.handle('kiosk:saveStationLabel', async (_evt, payload) => {
+  try {
+    const station = await offlineShow.setKioskStationLabel(payload?.label);
+    return { ok: true, station };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Station label save failed' };
+  }
+});
+
 ipcMain.handle('kiosk:syncFromCloud', async (_evt, payload) => {
   try {
     const calendarOnly = payload?.calendarOnly === true;

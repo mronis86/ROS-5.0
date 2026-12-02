@@ -4,7 +4,19 @@ const UpdateActions = require('./actions')
 const UpdateFeedbacks = require('./feedbacks')
 const UpdateVariableDefinitions = require('./variables')
 const { rosApiFetch } = require('./tlsFetch')
+const { buildCompanionIdentityHeaders } = require('./clientIdentity')
+const path = require('path')
 const avClient = require('./avPlayoutClient')
+
+function readModuleVersion() {
+	try {
+		const pkg = require(path.join(__dirname, '..', 'package.json'))
+		return String(pkg?.version || '').trim() || 'unknown'
+	} catch {
+		return 'unknown'
+	}
+}
+const MODULE_VERSION = readModuleVersion()
 
 function getWebSocketImpl() {
 	if (typeof WebSocket !== 'undefined') return WebSocket
@@ -140,9 +152,13 @@ class RunOfShowAvPlayoutInstance extends InstanceBase {
 	}
 
 	getAuthHeaders() {
-		const token = (this.config?.apiToken || '').trim()
-		if (!token) return {}
-		return { Authorization: `Bearer ${token}` }
+		return buildCompanionIdentityHeaders({
+			moduleId: 'avplayout',
+			moduleVersion: MODULE_VERSION,
+			stationLabel: this.config?.stationLabel,
+			eventId: this.config?.eventId,
+			apiToken: this.config?.apiToken,
+		})
 	}
 
 	getAvBaseUrl() {
@@ -1427,6 +1443,15 @@ class RunOfShowAvPlayoutInstance extends InstanceBase {
 				label: 'API Token (optional)',
 				width: 12,
 				default: '',
+			},
+			{
+				type: 'textinput',
+				id: 'stationLabel',
+				label: 'Station nickname (for API alerts)',
+				width: 12,
+				default: '',
+				tooltip:
+					'Optional. Shown in Resend ops emails when a token fails (e.g. "FOH AV"). Windows hostname is also sent automatically.',
 			},
 			{
 				type: 'checkbox',

@@ -24,6 +24,7 @@ import { boostNotesContrastHtml } from '../lib/notesContrast';
 import StageDirectionModal from '../components/StageDirectionModal';
 import PreshowEndShowWarnModal from '../components/PreshowEndShowWarnModal';
 import StartTimeColumnCell from '../components/StartTimeColumnCell';
+import type { StartTimeViewMode } from '../lib/scheduleClockFormat';
 import { SegmentSpellingChip, useSegmentNameSpelling } from '../components/SegmentSpellingFlag';
 import { addSpellingOk, misspelledSegmentWords, replaceSegmentWord } from '../lib/segmentNameSpellcheck';
 import { isShowBreakProgramType } from '../lib/showBreak';
@@ -145,6 +146,8 @@ export interface ScheduleRowProps {
   isCommsUser?: boolean;
   /** Segment Name: single-line truncate vs multi-line wrap (header click toggles). */
   segmentNameDisplayMode?: 'single' | 'wrap';
+  /** Start column density: full / marked / over-under (header click cycles). */
+  startTimeViewMode?: StartTimeViewMode;
   /**
    * off = hide spelling (guest/director).
    * creative = always show; Keep + Ask ROS.
@@ -249,6 +252,7 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
   confirmRecordingMark = false,
   isCommsUser = false,
   segmentNameDisplayMode = 'single',
+  startTimeViewMode = 'full-hm',
   segmentSpellingMode = 'off',
   onSegmentSpellingPatch,
   resumeCueLabel = '',
@@ -684,6 +688,7 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
               ? () => onEditTimedMarker(item.id)
               : undefined
           }
+          viewMode={startTimeViewMode}
           style={colBox(columnWidths.start, 'start')}
         />
         )
@@ -2468,6 +2473,7 @@ const ScheduleRow: React.FC<ScheduleRowProps> = React.memo(({
   if (prevProps.confirmRecordingMark !== nextProps.confirmRecordingMark) return false;
   if (prevProps.isCommsUser !== nextProps.isCommsUser) return false;
   if (prevProps.segmentNameDisplayMode !== nextProps.segmentNameDisplayMode) return false;
+  if (prevProps.startTimeViewMode !== nextProps.startTimeViewMode) return false;
   if (prevProps.segmentSpellingMode !== nextProps.segmentSpellingMode) return false;
   if (prevProps.onSegmentSpellingPatch !== nextProps.onSegmentSpellingPatch) return false;
   if (prevProps.resumeCueLabel !== nextProps.resumeCueLabel) return false;

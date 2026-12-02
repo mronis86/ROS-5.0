@@ -4531,6 +4531,35 @@ async function saveToken() {
   })();
 }
 
+async function saveStationLabel() {
+  const label = ($('#stationLabelInput')?.value || '').trim();
+  if (!window.kiosk?.saveStationLabel) return;
+  const result = await window.kiosk.saveStationLabel({ label });
+  if (!result?.ok) {
+    setEventNote(result?.error || 'Station nickname save failed.');
+    return;
+  }
+  if ($('#stationLabelInput')) $('#stationLabelInput').value = result.station?.label || '';
+  const host = result.station?.hostname ? ` · host ${result.station.hostname}` : '';
+  setEventNote(
+    result.station?.label
+      ? `Station nickname saved: ${result.station.label}${host}`
+      : `Station nickname cleared${host} — hostname still sent on API calls.`
+  );
+}
+
+async function loadStationLabelIntoUi() {
+  if (!window.kiosk?.getStationLabel) return;
+  try {
+    const result = await window.kiosk.getStationLabel();
+    if (result?.ok && $('#stationLabelInput')) {
+      $('#stationLabelInput').value = result.station?.label || '';
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 async function clearToken() {
   if (!window.kiosk?.clearRailwayToken) return;
   const ok = await askConfirm({
@@ -4956,6 +4985,8 @@ async function bootstrap() {
   });
   $('#saveTokenBtn')?.addEventListener('click', () => void saveToken());
   $('#clearTokenBtn')?.addEventListener('click', () => void clearToken());
+  $('#saveStationLabelBtn')?.addEventListener('click', () => void saveStationLabel());
+  void loadStationLabelIntoUi();
   $('#confirmCancelBtn')?.addEventListener('click', () => closeConfirm(false));
   $('#confirmOkBtn')?.addEventListener('click', () => closeConfirm(true));
   $('#confirmOverlay')?.addEventListener('click', (e) => {

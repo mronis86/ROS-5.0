@@ -1308,6 +1308,9 @@ const ADMIN_CORS_HEADERS = [
   'X-ROS-Role',
   'X-ROS-Client-Page',
   'X-ROS-Display-Label',
+  'X-ROS-Companion-Host',
+  'X-ROS-Companion-Module',
+  'X-ROS-Event-Id',
 ];
 const RATE_LIMIT_CORS_HEADERS = ['RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After'];
 const corsOptions = {

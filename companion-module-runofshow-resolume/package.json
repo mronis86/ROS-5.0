@@ -1,6 +1,6 @@
 {
   "name": "companion-module-runofshow-resolume",
-  "version": "0.1.0",
+  "version": "0.1.8",
   "main": "src/main.js",
   "scripts": {
     "format": "prettier -w .",

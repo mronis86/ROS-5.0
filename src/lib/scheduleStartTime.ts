@@ -1,4 +1,4 @@
-import { formatScheduleClock } from './scheduleClockFormat';
+import { formatScheduleClock, type StartTimeDisplayMode } from './scheduleClockFormat';
 import {
   firstSessionCueIndexAfter,
   isShowBreakProgramType,
@@ -124,7 +124,8 @@ export function calculateScheduleStartTime(
   index: number,
   masterStartTime?: string,
   dayStartTimes?: Record<number | string, string>,
-  indentedLookup: IndentedCueLookup = {}
+  indentedLookup: IndentedCueLookup = {},
+  displayMode: StartTimeDisplayMode = 'hm'
 ): string {
   const calcAt = (idx: number): string => {
     const current = schedule[idx];
@@ -134,7 +135,7 @@ export function calculateScheduleStartTime(
       const parentIndex = findParentScheduleIndex(schedule, idx, indentedLookup);
       // Absolute markers don't need parent start; offset markers do.
       const parentStart = parentIndex >= 0 ? calcAt(parentIndex) : '';
-      return resolveTimedMarkerDisplayTime(current, parentStart);
+      return resolveTimedMarkerDisplayTime(current, parentStart, displayMode);
     }
 
     if (isIndentedScheduleItem(current, indentedLookup)) {
@@ -171,7 +172,7 @@ export function calculateScheduleStartTime(
             (Number(item.durationSeconds) || 0);
         }
       }
-      return formatScheduleClock(sessionSec + totalSeconds, 'hm');
+      return formatScheduleClock(sessionSec + totalSeconds, displayMode);
     }
 
     const startTime = dayStartFor(itemDay, masterStartTime, dayStartTimes);
@@ -194,7 +195,7 @@ export function calculateScheduleStartTime(
     const startSecs = Number.isFinite(parts[2]) ? parts[2] : 0;
     if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return '';
     const totalStartSeconds = hours * 3600 + minutes * 60 + startSecs + totalSeconds;
-    return formatScheduleClock(totalStartSeconds, 'hm');
+    return formatScheduleClock(totalStartSeconds, displayMode);
   };
 
   return calcAt(index);
@@ -245,6 +246,7 @@ export type StartTimeOvertimeOpts = {
   liveOffsetMinutes?: number | null;
   liveAnchorIndex?: number | null;
   liveAnchorDay?: number | null;
+  displayMode?: StartTimeDisplayMode;
 };
 
 /**
@@ -260,6 +262,7 @@ export function calculateScheduleStartTimeWithOvertime(
   const overtimeMinutes = opts.overtimeMinutes ?? {};
   const startCueId = opts.startCueId ?? null;
   const showStartOvertime = opts.showStartOvertime ?? 0;
+  const displayMode = opts.displayMode ?? 'hm';
 
   const calcAt = (idx: number): string => {
     const current = schedule[idx];
@@ -276,10 +279,11 @@ export function calculateScheduleStartTimeWithOvertime(
                 parentIndex,
                 opts.masterStartTime,
                 opts.dayStartTimes,
-                indentedLookup
+                indentedLookup,
+                displayMode
               )
             : '';
-      return resolveTimedMarkerDisplayTime(current, parentStart);
+      return resolveTimedMarkerDisplayTime(current, parentStart, displayMode);
     }
 
     if (isIndentedScheduleItem(current, indentedLookup)) {
@@ -293,7 +297,8 @@ export function calculateScheduleStartTimeWithOvertime(
       idx,
       opts.masterStartTime,
       opts.dayStartTimes,
-      indentedLookup
+      indentedLookup,
+      displayMode
     );
     if (!baseStartTime) return '';
 
@@ -307,7 +312,7 @@ export function calculateScheduleStartTimeWithOvertime(
     ) {
       const baseSec = parseClockToSeconds(baseStartTime);
       if (baseSec == null) return baseStartTime;
-      return formatScheduleClock(baseSec + liveOffset * 60);
+      return formatScheduleClock(baseSec + liveOffset * 60, displayMode);
     }
 
     let totalOvertimeMinutes = 0;
@@ -338,7 +343,7 @@ export function calculateScheduleStartTimeWithOvertime(
     if (totalOvertimeMinutes === 0) return baseStartTime;
     const baseSec = parseClockToSeconds(baseStartTime);
     if (baseSec == null) return baseStartTime;
-    return formatScheduleClock(baseSec + totalOvertimeMinutes * 60);
+    return formatScheduleClock(baseSec + totalOvertimeMinutes * 60, displayMode);
   };
 
   return calcAt(index);

@@ -619,12 +619,23 @@
               <button type="button" class="ghost-btn" id="saveTokenBtn">Save</button>
               <button type="button" class="ghost-btn" id="clearTokenBtn">Clear</button>
             </div>
+            <div class="token-row" style="margin-top: 0.5rem">
+              <input
+                id="stationLabelInput"
+                class="token-input"
+                type="text"
+                placeholder="Station nickname (for API alerts)"
+                maxlength="64"
+                autocomplete="off"
+              />
+              <button type="button" class="ghost-btn" id="saveStationLabelBtn">Save name</button>
+            </div>
             <div class="token-status-line" id="tokenStatusLine" data-state="skip" aria-live="polite">
               <span class="token-status-label">API token</span>
               <span class="token-status-value" id="svcToken">—</span>
             </div>
             <p class="status-token-note" id="tokenStatusNote">
-              Paste the Integration token anytime — it is saved before Offline Show starts.
+              Paste the Integration token anytime — it is saved before Offline Show starts. Optional station nickname appears in Resend alerts with this PC’s hostname.
             </p>
           </div>
 

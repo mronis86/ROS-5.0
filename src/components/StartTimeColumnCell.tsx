@@ -1,5 +1,9 @@
 import React from 'react';
 import {
+  detailModeFromStartView,
+  type StartTimeViewMode,
+} from '../lib/scheduleClockFormat';
+import {
   formatOffsetMinutes,
   resolveStartTimeStatus,
   startTimeKindClass,
@@ -29,6 +33,8 @@ export type StartTimeColumnCellProps = {
   /** absolute = fixed clock; offset = follows parent OT */
   markerTimeMode?: 'absolute' | 'offset';
   onEditTimedMarker?: () => void;
+  /** full / marked-only / over-under — from Start header click cycle */
+  viewMode?: StartTimeViewMode;
 };
 
 /**
@@ -53,7 +59,9 @@ const StartTimeColumnCell: React.FC<StartTimeColumnCellProps> = ({
   isTimedMarker = false,
   markerTimeMode = 'offset',
   onEditTimedMarker,
+  viewMode = 'full-hm',
 }) => {
+  const detail = detailModeFromStartView(viewMode);
   const scheduledStart = calculateStartTime ? String(calculateStartTime(index) || '') : '';
   const overtimeStart =
     calculateStartTime && calculateStartTimeWithOvertime
@@ -73,7 +81,10 @@ const StartTimeColumnCell: React.FC<StartTimeColumnCellProps> = ({
     wasLabel: lockedStartTime,
     actualLabel: actualStartLabel,
   });
-  const primaryLabel = startStatus.clockLabel || fallbackClock;
+  const markedLabel =
+    String(lockedStartTime || '').trim() || scheduledStart || startStatus.clockLabel || fallbackClock;
+  const primaryLabel =
+    detail === 'marked' ? markedLabel : startStatus.clockLabel || fallbackClock;
   const badgeMinutes =
     startStatus.clockVsWasMinutes != null
       ? startStatus.clockVsWasMinutes
@@ -84,16 +95,22 @@ const StartTimeColumnCell: React.FC<StartTimeColumnCellProps> = ({
   const showOtBadge =
     !isIndented &&
     showMode !== 'rehearsal' &&
-    startStatus.showWas &&
-    badgeMinutes !== 0 &&
-    (startStatus.clockVsWasMinutes != null ||
-      overtimeMinutes[itemId] ||
-      (itemId === startCueId && showStartOvertime !== 0) ||
-      (calculateStartTime &&
-        calculateStartTimeWithOvertime &&
-        String(calculateStartTime(index)) !== String(calculateStartTimeWithOvertime(index))));
+    (detail === 'overUnder' ||
+      (detail === 'full' &&
+        startStatus.showWas &&
+        badgeMinutes !== 0 &&
+        (startStatus.clockVsWasMinutes != null ||
+          overtimeMinutes[itemId] ||
+          (itemId === startCueId && showStartOvertime !== 0) ||
+          (calculateStartTime &&
+            calculateStartTimeWithOvertime &&
+            String(calculateStartTime(index)) !== String(calculateStartTimeWithOvertime(index))))));
 
   const w = Math.max(0, Number(width) || 0);
+  const showPrimaryClock = detail !== 'overUnder';
+  const showWasLine = detail === 'full' && startStatus.showWas && !!startStatus.wasLabel;
+  const showKindTag = detail === 'full' && !!startStatus.timeKind;
+
   return (
     <div
       className={`px-4 py-2 border-r border-slate-600 flex items-center justify-center flex-shrink-0 min-w-0 ${className} ${
@@ -113,42 +130,50 @@ const StartTimeColumnCell: React.FC<StartTimeColumnCellProps> = ({
           ? markerTimeMode === 'absolute'
             ? 'Absolute timed marker — fixed clock time (does not move with parent overtime). Click to edit.'
             : 'Offset timed marker — relative to parent (slides with parent overtime). Click to edit.'
-          : undefined
+          : detail === 'marked'
+            ? 'Marked Start only (locked WAS or scheduled)'
+            : detail === 'overUnder'
+              ? 'Over/under vs locked Start only'
+              : undefined
       }
     >
       <div className="flex flex-col items-center gap-1">
-        <span
-          className={`font-mono text-base font-bold whitespace-nowrap ${
-            isTimedMarker
-              ? 'text-sky-300'
-              : startTimeKindClass(startStatus.timeKind, startStatus.ranVsWasMinutes)
-          }`}
-        >
-          {startStatus.timeKind ? (
-            <span
-              className={`mr-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide ${startTimeKindTagClass(
-                startStatus.timeKind
-              )}`}
-              title={
-                startStatus.timeKind === 'ran'
-                  ? 'When this cue actually started running'
-                  : 'Projected Start — updates from the live cue'
-              }
-            >
-              {startStatus.timeKind}
-            </span>
-          ) : null}
-          {primaryLabel}
-        </span>
-        {isTimedMarker ? (
+        {showPrimaryClock ? (
+          <span
+            className={`font-mono text-base font-bold whitespace-nowrap ${
+              isTimedMarker
+                ? 'text-sky-300'
+                : detail === 'marked'
+                  ? 'text-white'
+                  : startTimeKindClass(startStatus.timeKind, startStatus.ranVsWasMinutes)
+            }`}
+          >
+            {showKindTag ? (
+              <span
+                className={`mr-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide ${startTimeKindTagClass(
+                  startStatus.timeKind
+                )}`}
+                title={
+                  startStatus.timeKind === 'ran'
+                    ? 'When this cue actually started running'
+                    : 'Projected Start — updates from the live cue'
+                }
+              >
+                {startStatus.timeKind}
+              </span>
+            ) : null}
+            {primaryLabel}
+          </span>
+        ) : null}
+        {isTimedMarker && showPrimaryClock ? (
           <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-400/90">
             {markerTimeMode === 'absolute' ? 'abs' : 'offset'}
           </span>
         ) : null}
-        {startStatus.showWas && startStatus.wasLabel && (
+        {showWasLine ? (
           <span className="text-xs text-slate-400 whitespace-nowrap">was {startStatus.wasLabel}</span>
-        )}
-        {showOtBadge && (
+        ) : null}
+        {showOtBadge ? (
           <span
             className={`text-sm font-bold px-2 py-1 rounded text-center leading-tight ${
               badgeMinutes > 0 ? 'text-red-400 bg-red-900/30' : 'text-green-400 bg-green-900/30'
@@ -157,7 +182,11 @@ const StartTimeColumnCell: React.FC<StartTimeColumnCellProps> = ({
           >
             {formatOffsetMinutes(badgeMinutes, itemId === startCueId)}
           </span>
-        )}
+        ) : detail === 'overUnder' && !isIndented ? (
+          <span className="text-xs text-slate-500 whitespace-nowrap" title="No over/under yet">
+            —
+          </span>
+        ) : null}
       </div>
     </div>
   );

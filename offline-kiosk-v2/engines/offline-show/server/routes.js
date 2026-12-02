@@ -27,6 +27,10 @@ const {
   setRailwayApiToken,
   clearRailwayApiToken,
 } = require('./railway-api-token');
+const {
+  getStationLabelStatus,
+  setStationLabel,
+} = require('./station-label');
 const { validateRailwayApiToken, railwayFetch } = require('./railway-client');
 const cloud = require('./cloud-data');
 const { pushReconnectSnapshotToRailway } = require('./cloud-reconnect-push');
@@ -250,6 +254,19 @@ function registerRoutes(app, db, helpers) {
 
   app.get('/api/railway-api-token', (_req, res) => {
     res.json(getRailwayApiTokenStatus(db));
+  });
+
+  app.get('/api/station-label', (_req, res) => {
+    res.json(getStationLabelStatus(db));
+  });
+
+  app.put('/api/station-label', (req, res) => {
+    try {
+      const label = typeof req.body?.label === 'string' ? req.body.label : '';
+      res.json(setStationLabel(db, label));
+    } catch (e) {
+      res.status(400).json({ error: e instanceof Error ? e.message : 'Could not save station label' });
+    }
   });
 
   /**
