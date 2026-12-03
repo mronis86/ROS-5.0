@@ -1712,6 +1712,682 @@ function VisualPolls() {
   );
 }
 
+type RowActionPhase =
+  | 'idle'
+  | 'openMenu'
+  | 'pickShowBreak'
+  | 'showBreakResult'
+  | 'openMenu2'
+  | 'pickOtherRoom'
+  | 'otherRoomResult'
+  | 'openMenu3'
+  | 'pickTimedMarker'
+  | 'timedMarkerResult';
+
+type DemoRowKind = 'normal' | 'showBreak' | 'timedMarker';
+
+type DemoRow = {
+  id: string;
+  n: number;
+  cue: string;
+  start: string;
+  segment: string;
+  program: string;
+  programClass: string;
+  kind: DemoRowKind;
+  otherRoom?: string | null;
+  markerMode?: 'absolute' | 'offset';
+  activeHash?: boolean;
+  highlight?: boolean;
+};
+
+const ROW_ACTION_MENU: Array<{
+  key: 'showBreak' | 'timedMarker' | 'otherRoom' | 'other';
+  icon: string;
+  label: string;
+  tone?: string;
+}> = [
+  { key: 'other', icon: '↕', label: 'Move to Row' },
+  { key: 'other', icon: '⧉', label: 'Duplicate Row' },
+  { key: 'other', icon: '⏱', label: 'Add Delay Block' },
+  { key: 'showBreak', icon: '⏸', label: 'Add Show Break', tone: 'text-cyan-100' },
+  { key: 'otherRoom', icon: '🚪', label: 'Other Room…' },
+  { key: 'timedMarker', icon: '◇', label: 'Add Timed Marker', tone: 'text-sky-100' },
+];
+
+const BASE_DEMO_ROWS: DemoRow[] = [
+  {
+    id: 'r1',
+    n: 16,
+    cue: '15',
+    start: '3:30 PM',
+    segment: 'Sponsor walkthrough',
+    program: 'Transition',
+    programClass: 'bg-slate-600',
+    kind: 'normal',
+  },
+  {
+    id: 'r2',
+    n: 17,
+    cue: '16',
+    start: '3:45 PM',
+    segment: 'Keynote: Opening',
+    program: 'Keynote',
+    programClass: 'bg-blue-700',
+    kind: 'normal',
+  },
+  {
+    id: 'r3',
+    n: 18,
+    cue: '17',
+    start: '4:30 PM',
+    segment: 'Break F&B / B2B',
+    program: 'Break',
+    programClass: 'bg-pink-700',
+    kind: 'normal',
+    activeHash: true,
+  },
+  {
+    id: 'r4',
+    n: 19,
+    cue: '18',
+    start: '4:50 PM',
+    segment: 'Afternoon panel',
+    program: 'Panel',
+    programClass: 'bg-teal-700',
+    kind: 'normal',
+  },
+  {
+    id: 'r5',
+    n: 20,
+    cue: '19',
+    start: '5:30 PM',
+    segment: 'Satellite Q&A',
+    program: 'Q&A',
+    programClass: 'bg-amber-700',
+    kind: 'normal',
+  },
+  {
+    id: 'r6',
+    n: 21,
+    cue: '20',
+    start: '5:50 PM',
+    segment: 'Closing remarks',
+    program: 'Remarks',
+    programClass: 'bg-violet-700',
+    kind: 'normal',
+  },
+];
+
+function applyShowBreak(rows: DemoRow[]) {
+  const insertAt = rows.findIndex((r) => r.id === 'r3') + 1;
+  rows.splice(insertAt, 0, {
+    id: 'sb',
+    n: 19,
+    cue: '—',
+    start: '—',
+    segment: 'Show Break · Afternoon',
+    program: 'Show Break',
+    programClass: 'bg-cyan-800',
+    kind: 'showBreak',
+  });
+  rows.forEach((r) => {
+    if (r.id === 'r4') {
+      r.n = 20;
+      r.start = '6:00 PM';
+    } else if (r.id === 'r5') {
+      r.n = 21;
+      r.start = '6:40 PM';
+    } else if (r.id === 'r6') {
+      r.n = 22;
+      r.start = '7:00 PM';
+    }
+  });
+}
+
+function applyTimedMarker(rows: DemoRow[]) {
+  const keynoteIdx = rows.findIndex((r) => r.id === 'r2');
+  rows.splice(keynoteIdx + 1, 0, {
+    id: 'tm',
+    n: 18,
+    cue: '↳',
+    start: '4:10 PM',
+    segment: 'Doors / house lights cue',
+    program: 'Marker',
+    programClass: 'bg-sky-800',
+    kind: 'timedMarker',
+    markerMode: 'absolute',
+  });
+  let n = 16;
+  rows.forEach((r) => {
+    r.n = n++;
+  });
+}
+
+function buildDemoRows(phase: RowActionPhase): DemoRow[] {
+  const rows = BASE_DEMO_ROWS.map((r) => ({ ...r }));
+
+  const markActive = (id: string) => {
+    rows.forEach((r) => {
+      r.activeHash = r.id === id;
+      r.highlight = false;
+    });
+  };
+
+  if (phase === 'idle' || phase === 'openMenu' || phase === 'pickShowBreak') {
+    markActive('r3');
+    return rows;
+  }
+
+  // After Show Break exists for every later beat
+  applyShowBreak(rows);
+
+  if (phase === 'showBreakResult') {
+    markActive('r3');
+    const sb = rows.find((r) => r.id === 'sb');
+    const next = rows.find((r) => r.id === 'r4');
+    if (sb) sb.highlight = true;
+    if (next) next.highlight = true;
+    return rows;
+  }
+
+  // Other Room beat (before Timed Marker) — use Afternoon panel so it stays on-screen
+  if (phase === 'openMenu2' || phase === 'pickOtherRoom' || phase === 'otherRoomResult') {
+    markActive('r4');
+    const panel = rows.find((r) => r.id === 'r4');
+    if (panel && phase === 'otherRoomResult') {
+      panel.otherRoom = 'Studio B';
+      panel.highlight = true;
+    }
+    return rows;
+  }
+
+  // Timed Marker last — keep Other Room tag visible too
+  {
+    const panel = rows.find((r) => r.id === 'r4');
+    if (panel) panel.otherRoom = 'Studio B';
+
+    if (phase === 'openMenu3' || phase === 'pickTimedMarker') {
+      markActive('r2');
+      return rows;
+    }
+
+    applyTimedMarker(rows);
+    markActive('r2');
+    const tm = rows.find((r) => r.id === 'tm');
+    if (tm) tm.highlight = true;
+    return rows;
+  }
+}
+
+function rowActionCaption(phase: RowActionPhase): string {
+  switch (phase) {
+    case 'idle':
+      return 'Purple # on a row opens actions';
+    case 'openMenu':
+    case 'openMenu2':
+    case 'openMenu3':
+      return 'Row actions menu';
+    case 'pickShowBreak':
+      return 'Add Show Break — new session clock';
+    case 'showBreakResult':
+      return 'Show Break inserted · session resumes 6:00 PM';
+    case 'pickOtherRoom':
+      return 'Other Room… — same cue, different room';
+    case 'otherRoomResult':
+      return 'Afternoon panel tagged Studio B';
+    case 'pickTimedMarker':
+      return 'Add Timed Marker — time pin, no duration';
+    case 'timedMarkerResult':
+      return 'Marker under Keynote · absolute 4:10 PM';
+    default:
+      return '';
+  }
+}
+
+function VisualRowActions() {
+  const [phase, setPhase] = useState<RowActionPhase>('idle');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuHighlight, setMenuHighlight] = useState<
+    'showBreak' | 'timedMarker' | 'otherRoom' | null
+  >(null);
+  const [cursorPhase, setCursorPhase] = useState<FakeCursorPhase>('away');
+  const [demoKey, setDemoKey] = useState(0);
+  const pauseDemoRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const hashBtnRef = useRef<HTMLButtonElement>(null);
+  const menuItemRef = useRef<HTMLDivElement>(null);
+  const [cursorTarget, setCursorTarget] = useState({ left: 18, top: 96 });
+
+  const rows = useMemo(() => buildDemoRows(phase), [phase]);
+  const menuFocusKey =
+    menuHighlight ??
+    (phase === 'pickShowBreak'
+      ? 'showBreak'
+      : phase === 'pickTimedMarker'
+        ? 'timedMarker'
+        : phase === 'pickOtherRoom'
+          ? 'otherRoom'
+          : null);
+
+  useLayoutEffect(() => {
+    const target =
+      menuOpen && menuItemRef.current ? menuItemRef.current : hashBtnRef.current;
+    const next = measureCursorTarget(stageRef.current, target);
+    if (next) setCursorTarget(next);
+  }, [phase, menuOpen, menuFocusKey, demoKey, rows.length]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const el = list.querySelector<HTMLElement>('[data-kitk-focus="1"]');
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [phase, rows.length]);
+
+  useEffect(() => {
+    const timers: number[] = [];
+    const schedule = (fn: () => void, ms: number) => {
+      timers.push(window.setTimeout(fn, ms));
+    };
+
+    const resetVisual = () => {
+      setPhase('idle');
+      setMenuOpen(false);
+      setMenuHighlight(null);
+      setCursorPhase('away');
+    };
+
+    const runLoop = () => {
+      if (pauseDemoRef.current) return;
+      resetVisual();
+
+      // 1) Approach # on Break row
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('arrow');
+      }, 600);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+      }, 1400);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('press');
+        setMenuOpen(true);
+        setPhase('openMenu');
+      }, 2200);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+      }, 2500);
+
+      // 2) Show Break pick + result
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setMenuHighlight('showBreak');
+        setPhase('pickShowBreak');
+      }, 3400);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('press');
+      }, 4800);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+        setMenuOpen(false);
+        setMenuHighlight(null);
+        setPhase('showBreakResult');
+      }, 5200);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('away');
+      }, 7800);
+
+      // 3) Other Room on Afternoon panel (stays fully on-screen)
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setPhase('openMenu2');
+        setCursorPhase('arrow');
+      }, 9000);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+      }, 9800);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('press');
+        setMenuOpen(true);
+      }, 10600);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+        setMenuHighlight('otherRoom');
+        setPhase('pickOtherRoom');
+      }, 11800);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('press');
+      }, 13600);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+        setMenuOpen(false);
+        setMenuHighlight(null);
+        setPhase('otherRoomResult');
+      }, 14000);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('away');
+      }, 17500);
+
+      // 4) Timed Marker last — under Keynote
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setPhase('openMenu3');
+        setCursorPhase('arrow');
+      }, 18800);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+      }, 19600);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('press');
+        setMenuOpen(true);
+      }, 20400);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+        setMenuHighlight('timedMarker');
+        setPhase('pickTimedMarker');
+      }, 21600);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('press');
+      }, 23400);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('hand');
+        setMenuOpen(false);
+        setMenuHighlight(null);
+        setPhase('timedMarkerResult');
+      }, 23800);
+      schedule(() => {
+        if (pauseDemoRef.current) return;
+        setCursorPhase('away');
+      }, 27500);
+      schedule(() => {
+        if (!pauseDemoRef.current) runLoop();
+      }, 29500);
+    };
+
+    runLoop();
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [demoKey]);
+
+  const onUserClick = () => {
+    pauseDemoRef.current = true;
+    setPhase('idle');
+    setMenuOpen(false);
+    setMenuHighlight(null);
+    setCursorPhase('away');
+    window.setTimeout(() => {
+      pauseDemoRef.current = false;
+      setDemoKey((k) => k + 1);
+    }, 500);
+  };
+
+  const sideCards: Array<{
+    id: 'showBreak' | 'otherRoom' | 'timedMarker';
+    icon: string;
+    title: string;
+    blurb: string;
+    on: boolean;
+  }> = [
+    {
+      id: 'showBreak',
+      icon: '⏸',
+      title: 'Show Break',
+      blurb: 'No duration. Sets Session starts so the next block begins on a fresh clock.',
+      on: phase === 'pickShowBreak' || phase === 'showBreakResult',
+    },
+    {
+      id: 'otherRoom',
+      icon: '🚪',
+      title: 'Other Room',
+      blurb: 'Same cue stays on the main timeline — amber tag shows it runs in a different room (not a breakout).',
+      on: phase === 'pickOtherRoom' || phase === 'otherRoomResult',
+    },
+    {
+      id: 'timedMarker',
+      icon: '◇',
+      title: 'Timed Marker',
+      blurb: 'Indents under a cue with no duration. Absolute = fixed clock; Offset slides with overtime.',
+      on: phase === 'pickTimedMarker' || phase === 'timedMarkerResult',
+    },
+  ];
+
+  const activeHashId = rows.find((r) => r.activeHash)?.id;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border-2 border-slate-600 bg-slate-900">
+      <div className="shrink-0 border-b border-slate-700 bg-slate-800/90 px-3 py-2 text-[11px] text-slate-400">
+        Purple <span className="font-semibold text-purple-300">#</span> → pick an action → see it land
+        <span className="ml-2 rounded bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+          {rowActionCaption(phase)}
+        </span>
+      </div>
+
+      <div ref={stageRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+        <FakeMouseCursor
+          phase={cursorPhase}
+          headerLeft={cursorTarget.left}
+          headerTop={cursorTarget.top}
+          awayLeft={150}
+          awayTop={150}
+        />
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Header */}
+          <div className="flex shrink-0 border-b-[3px] border-slate-600 bg-slate-700">
+            <div className="flex w-10 flex-shrink-0 items-center justify-center border-r-2 border-slate-600">
+              <span className="text-[10px] font-bold text-white">#</span>
+            </div>
+            <div className="flex min-w-0 flex-1 items-center gap-2 px-2 text-[10px] font-bold text-white">
+              <span className="w-10">CUE</span>
+              <span className="w-16">Start</span>
+              <span className="min-w-0 flex-1">Segment</span>
+              <span className="w-[4.5rem] text-right">Type</span>
+            </div>
+          </div>
+
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <div ref={listRef} className="absolute inset-0 overflow-y-auto">
+              {rows.map((row) => {
+                const isHashTarget = row.id === activeHashId;
+                const focusRow = row.highlight || (isHashTarget && menuOpen);
+                const rowH =
+                  row.kind === 'showBreak'
+                    ? 'min-h-[3.35rem]'
+                    : row.otherRoom
+                      ? 'min-h-[3.5rem]'
+                      : row.kind === 'timedMarker'
+                        ? 'min-h-[2.85rem]'
+                        : 'min-h-[2.85rem]';
+
+                return (
+                  <div
+                    key={row.id}
+                    data-kitk-focus={focusRow || isHashTarget ? '1' : undefined}
+                    className={`flex border-b border-slate-600 transition-colors ${rowH} ${
+                      row.highlight
+                        ? 'bg-sky-950/35 ring-1 ring-inset ring-sky-400/40'
+                        : row.kind === 'showBreak'
+                          ? 'bg-cyan-950/40'
+                          : row.kind === 'timedMarker'
+                            ? 'bg-slate-900/80'
+                            : isHashTarget && menuOpen
+                              ? 'bg-slate-800/70'
+                              : 'bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex w-10 flex-shrink-0 flex-col items-center justify-center gap-0.5 border-r-2 border-slate-600 py-1">
+                      {isHashTarget ? (
+                        <button
+                          ref={hashBtnRef}
+                          type="button"
+                          onClick={onUserClick}
+                          className={`flex h-4 w-4 items-center justify-center rounded text-[9px] font-bold text-white ${
+                            menuOpen
+                              ? 'bg-purple-500 ring-2 ring-purple-300/70'
+                              : 'bg-purple-600 hover:bg-purple-500'
+                          }`}
+                        >
+                          #
+                        </button>
+                      ) : (
+                        <span className="flex h-4 w-4 items-center justify-center rounded bg-purple-600/35 text-[9px] font-bold text-white/60">
+                          #
+                        </span>
+                      )}
+                      <span
+                        className={`font-bold tabular-nums ${
+                          row.kind === 'timedMarker' ? 'text-[10px] text-slate-400' : 'text-xs text-white'
+                        }`}
+                      >
+                        {row.n}
+                      </span>
+                    </div>
+
+                    <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5">
+                      {row.kind === 'showBreak' ? (
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/70 bg-cyan-950/80 px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-cyan-100">
+                            Session starts
+                            <span className="rounded border border-cyan-500/60 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold normal-case tracking-normal text-white">
+                              18:00
+                            </span>
+                          </label>
+                          <p className="min-w-0 flex-1 text-[10px] leading-snug text-cyan-50/90">
+                            <span className="font-bold text-cyan-100">Show Break</span>
+                            {' — '}
+                            next cues restart at 6:00 PM (no duration).
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <span
+                            className={`w-10 shrink-0 font-mono text-[11px] font-bold ${
+                              row.kind === 'timedMarker' ? 'text-sky-300' : 'text-amber-200'
+                            }`}
+                          >
+                            {row.cue}
+                          </span>
+                          <span
+                            className={`w-16 shrink-0 text-[11px] tabular-nums ${
+                              phase === 'showBreakResult' && row.id === 'r4'
+                                ? 'font-bold text-emerald-300'
+                                : 'text-slate-200'
+                            }`}
+                          >
+                            {row.start}
+                          </span>
+                          <div className="min-w-0 flex-1 overflow-visible">
+                            {row.otherRoom ? (
+                              <span className="mb-1 inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-amber-500 text-slate-950 shadow-sm">
+                                {row.otherRoom}
+                              </span>
+                            ) : null}
+                            {row.kind === 'timedMarker' ? (
+                              <span className="mb-0.5 inline-flex items-center rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-sky-700/80 text-sky-100">
+                                ↳ Abs marker
+                              </span>
+                            ) : null}
+                            <div
+                              className={`truncate text-[11px] ${
+                                row.kind === 'timedMarker'
+                                  ? 'pl-2 text-slate-300'
+                                  : 'font-medium text-white'
+                              }`}
+                            >
+                              {row.segment}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold text-white ${row.programClass}`}
+                          >
+                            {row.program}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {menuOpen ? (
+              <div
+                className="absolute left-11 z-20 min-w-[176px] overflow-hidden rounded-lg border border-slate-600 bg-slate-700 shadow-xl"
+                style={{
+                  top: Math.max(
+                    8,
+                    (rows.findIndex((r) => r.activeHash) + 0.55) *
+                      (rows.find((r) => r.activeHash)?.kind === 'showBreak' ? 52 : 46)
+                  ),
+                }}
+              >
+                {ROW_ACTION_MENU.map((item, idx) => {
+                  const isFocus = menuFocusKey === item.key;
+                  const dim = menuFocusKey != null && !isFocus;
+                  return (
+                    <div
+                      key={`${item.label}-${idx}`}
+                      ref={isFocus ? menuItemRef : undefined}
+                      className={`flex items-center gap-2 px-3 py-1.5 text-left text-[11px] transition-colors ${
+                        idx >= 3 ? 'border-t border-slate-600' : ''
+                      } ${
+                        isFocus
+                          ? 'bg-sky-600/40 text-white ring-1 ring-inset ring-sky-400/50'
+                          : dim
+                            ? 'text-slate-500'
+                            : item.tone || 'text-white'
+                      }`}
+                    >
+                      <span className="w-4 text-center opacity-90">{item.icon}</span>
+                      <span className="font-medium whitespace-nowrap">{item.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex w-[15.5rem] flex-shrink-0 flex-col justify-center gap-2.5 border-l border-slate-700 bg-slate-900/95 p-3">
+          {sideCards.map((card) => (
+            <div
+              key={card.id}
+              className={`rounded-xl border px-3 py-3 transition-all duration-500 ${
+                card.on
+                  ? 'border-sky-500/70 bg-sky-950/55 opacity-100 shadow-[0_0_0_1px_rgba(56,189,248,0.28)]'
+                  : 'border-slate-700 bg-slate-950/40 opacity-60'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-[13px] font-bold text-white">
+                <span className="text-base leading-none">{card.icon}</span>
+                {card.title}
+              </div>
+              <p className="mt-1.5 text-[12px] leading-snug text-slate-300">{card.blurb}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const SLIDES: Slide[] = [
   {
     id: 'intro',
@@ -1728,29 +2404,36 @@ const SLIDES: Slide[] = [
     Visual: VisualRows,
   },
   {
+    id: 'rowActions',
+    kicker: '02 · Row actions',
+    title: 'Purple # — Show Break, markers, other rooms',
+    body: 'Watch each action land: Show Break resets the session clock, Other Room tags a cue for a different room, then Timed Marker pins a time under a cue.',
+    Visual: VisualRowActions,
+  },
+  {
     id: 'start',
-    kicker: '02 · Start',
+    kicker: '03 · Start',
     title: 'Start views: pick, don’t cycle',
     body: 'Click Start ▾ to open the layout picker — All three, Original + Over/Under, Est/Ran options, and h:mm / h:mm:ss.',
     Visual: VisualStart,
   },
   {
     id: 'segment',
-    kicker: '03 · Segment',
+    kicker: '04 · Segment',
     title: 'Segment Name: one line or wrap',
     body: 'Click the Segment Name header to toggle truncated single-line vs multi-line wrap that fills the column.',
     Visual: VisualSegment,
   },
   {
     id: 'qa',
-    kicker: '04 · Q&A',
+    kicker: '05 · Q&A',
     title: 'Q&A from cue to audience',
     body: 'Plan Q&A on the cue, run it on the secondary timer, and take live questions from the engagement QR.',
     Visual: VisualQa,
   },
   {
     id: 'polls',
-    kicker: '05 · Polling',
+    kicker: '06 · Polling',
     title: 'Polls that stay cue-scoped',
     body: 'Check hasPoll, design in Web Polls Setup, then Open from Control when you want results on the surfaces.',
     Visual: VisualPolls,

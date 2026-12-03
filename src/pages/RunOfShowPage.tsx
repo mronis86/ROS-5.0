@@ -20370,7 +20370,12 @@ const RunOfShowPage: React.FC = () => {
           {/* Schedule Layout */}
           <div className="flex border-2 border-slate-600 rounded-lg overflow-visible bg-slate-900">
             {/* Row Number Column - click # header to cycle: normal → small → hidden */}
-            <div className={`w-12 flex-shrink-0 bg-slate-900 border-r-2 border-slate-600 relative ${activeJumpMenu != null ? 'z-[80]' : 'z-10'}`}>
+            {/*
+              Keep this column ≤ z-30 so an open # menu never paints over the fixed ROS
+              toolbar (z-40) or AppHeader (z-50). Menu still stacks above sibling schedule
+              columns via the elevated open-row cell below.
+            */}
+            <div className={`w-12 flex-shrink-0 bg-slate-900 border-r-2 border-slate-600 relative ${activeJumpMenu != null ? 'z-30' : 'z-10'}`}>
               {/* Header - clickable to cycle display mode */}
               <button
                 type="button"
@@ -20391,12 +20396,12 @@ const RunOfShowPage: React.FC = () => {
                    <div 
                      key={`${item.id}-${item.notes?.length || 0}-${item.speakers?.length || 0}`}
                      className={`border-b-2 border-slate-600 flex items-center justify-center gap-1 ${getRowContainerClass(item.id, index)} ${
-                       activeJumpMenu === item.id ? 'relative z-[90]' : ''
+                       activeJumpMenu === item.id ? 'relative z-20' : ''
                      }${sideLockClass(item.id)}`}
                      style={getRowContainerStyle(item)}
                      title={isRowLockedByOther(item.id) ? rowEditorLabel(item.id) : undefined}
                    >
-                    <div className={`flex flex-col items-center gap-1 relative ${activeJumpMenu === item.id ? 'z-[90]' : ''}`}>
+                    <div className={`flex flex-col items-center gap-1 relative ${activeJumpMenu === item.id ? 'z-20' : ''}`}>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -20424,7 +20429,7 @@ const RunOfShowPage: React.FC = () => {
                       </button>
                       {activeJumpMenu === item.id && (
                         <div 
-                          className={`absolute left-0 z-[90] bg-slate-700 border border-slate-600 rounded-lg shadow-lg min-w-[160px] ${
+                          className={`absolute left-0 z-30 bg-slate-700 border border-slate-600 rounded-lg shadow-lg min-w-[160px] ${
                             index >= rows.length - 2 ? 'bottom-full mb-1' : 'top-6'
                           }`}
                           onClick={(e) => e.stopPropagation()}
