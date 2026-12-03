@@ -45,6 +45,11 @@ import SplitEventDaysModal from '../components/SplitEventDaysModal';
 import EventStreamDetailsFields from '../components/EventStreamDetailsFields';
 import StreamBroadcastStatusMark from '../components/StreamBroadcastStatusMark';
 import EventAccessRequestsBanner from '../components/EventAccessRequestsBanner';
+import KeepInTheKnowModal from '../components/KeepInTheKnowModal';
+import {
+  confirmKeepInTheKnow,
+  fetchKeepInTheKnowStatus,
+} from '../lib/keepInTheKnow';
 import {
   eventListAccessState,
   type EventAccessRequestItem,
@@ -169,6 +174,9 @@ const EventListPage: React.FC = () => {
   const [requestingEventId, setRequestingEventId] = useState<string | null>(null);
   const isAdminUser = canAccessAdmin(user);
   const canSplitDaysUser = canSplitEventDays(user);
+  const [showKeepInTheKnow, setShowKeepInTheKnow] = useState(false);
+  const [keepInTheKnowPreview, setKeepInTheKnowPreview] = useState(false);
+  const [keepInTheKnowCampaignId, setKeepInTheKnowCampaignId] = useState('schedule-views-v1');
 
   const toggleDisplaySync = async (event: Event) => {
     if (!isAdminUser || event.isQuickMode) return;
@@ -248,6 +256,28 @@ const EventListPage: React.FC = () => {
   useEffect(() => {
     void loadAccessRequests();
   }, [user]);
+
+  // Keep in the Know — auto-open when Admin has the campaign on and this user has not confirmed
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await fetchKeepInTheKnowStatus();
+        if (cancelled) return;
+        setKeepInTheKnowCampaignId(status.campaignId);
+        if (status.shouldShow) {
+          setKeepInTheKnowPreview(false);
+          setShowKeepInTheKnow(true);
+        }
+      } catch (err) {
+        console.warn('[KeepInTheKnow] status check failed:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     const tab = (location.state as { tab?: EventListTab } | null)?.tab;
@@ -1117,6 +1147,19 @@ const EventListPage: React.FC = () => {
                 className="rounded-lg border border-cyan-600/60 bg-cyan-950/40 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-900/50"
               >
                 Open Production Dashboard
+              </button>
+            ) : null}
+            {isAdminUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setKeepInTheKnowPreview(true);
+                  setShowKeepInTheKnow(true);
+                }}
+                className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/40"
+                title="Force-open Keep in the Know for design review (does not write a confirmation)"
+              >
+                Preview Keep in the Know
               </button>
             ) : null}
           </>
@@ -2207,6 +2250,19 @@ const EventListPage: React.FC = () => {
         saving={extendControlsSaving}
         onClose={() => setExtendControlsEvent(null)}
         onSave={(config) => void saveExtendEventControls(config)}
+      />
+
+      <KeepInTheKnowModal
+        open={showKeepInTheKnow}
+        preview={keepInTheKnowPreview}
+        onClose={() => {
+          setShowKeepInTheKnow(false);
+          setKeepInTheKnowPreview(false);
+        }}
+        onConfirmComplete={async () => {
+          if (keepInTheKnowPreview) return;
+          await confirmKeepInTheKnow(keepInTheKnowCampaignId);
+        }}
       />
 
     </div>

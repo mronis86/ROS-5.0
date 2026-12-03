@@ -46,6 +46,8 @@ export type AppSettingsResponse = {
   autoShotTypeFromSpeakers: boolean;
   showLiveSyncStatusBadge: boolean;
   preflightChecklistEnabled: boolean;
+  keepInTheKnowEnabled: boolean;
+  keepInTheKnowCampaignId: string;
   refreshNotice: RefreshNotice | null;
   updatedAt: string | null;
   needsMigration?: boolean;
@@ -77,6 +79,9 @@ function parseSettings(data: Partial<AppSettingsResponse> & { error?: string }):
     autoShotTypeFromSpeakers: data.autoShotTypeFromSpeakers === true,
     showLiveSyncStatusBadge: data.showLiveSyncStatusBadge === true,
     preflightChecklistEnabled: data.preflightChecklistEnabled === true,
+    keepInTheKnowEnabled: data.keepInTheKnowEnabled === true,
+    keepInTheKnowCampaignId: String(data.keepInTheKnowCampaignId || 'schedule-views-v1').trim() ||
+      'schedule-views-v1',
     refreshNotice: parseRefreshNotice(data.refreshNotice),
     updatedAt: data.updatedAt ?? null,
     needsMigration: data.needsMigration === true,
@@ -259,6 +264,44 @@ export async function saveAdminPreflightChecklistEnabled(
   };
   if (!res.ok) {
     throw new Error(data.error || `Failed to save Pre-Flight feature setting (${res.status})`);
+  }
+  return applySettings(parseSettings(data));
+}
+
+export async function saveAdminKeepInTheKnowEnabled(
+  keepInTheKnowEnabled: boolean
+): Promise<AppSettingsResponse> {
+  const res = await adminFetch('/api/admin/app-settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keepInTheKnowEnabled }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<AppSettingsResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to save Keep in the Know setting (${res.status})`);
+  }
+  return applySettings(parseSettings(data));
+}
+
+/** Bump campaign id so everyone must click through again. */
+export async function resetAdminKeepInTheKnowCampaign(
+  keepInTheKnowCampaignId?: string
+): Promise<AppSettingsResponse> {
+  const campaignId =
+    (keepInTheKnowCampaignId && keepInTheKnowCampaignId.trim()) ||
+    `schedule-views-${new Date().toISOString().slice(0, 10)}-${Date.now().toString(36)}`;
+  const res = await adminFetch('/api/admin/app-settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keepInTheKnowCampaignId: campaignId }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<AppSettingsResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to reset Keep in the Know campaign (${res.status})`);
   }
   return applySettings(parseSettings(data));
 }

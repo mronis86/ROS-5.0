@@ -50,10 +50,13 @@ import {
   saveAdminAutoShotTypeFromSpeakers,
   saveAdminShowLiveSyncStatusBadge,
   saveAdminPreflightChecklistEnabled,
+  saveAdminKeepInTheKnowEnabled,
+  resetAdminKeepInTheKnowCampaign,
   saveAdminRefreshNotice,
   syncAdminAppSettingsTable,
   type RefreshNotice,
 } from '../lib/appSettings';
+import { fetchKeepInTheKnowAdminStats } from '../lib/keepInTheKnow';
 import {
   applyPreflightFeatureEnabled,
   getPreflightFeatureEnabled,
@@ -299,6 +302,7 @@ const ADMIN_NAV: { id: string; label: string }[] = [
   { id: 'tokens', label: 'Tokens' },
   { id: 'vog', label: 'VOG' },
   { id: 'domains', label: 'Domains' },
+  { id: 'keep-in-the-know', label: 'Keep in the Know' },
   { id: 'preflight', label: 'Pre-Flight' },
   { id: 'backup', label: 'Backup' },
   { id: 'branding', label: 'Branding' },
@@ -604,6 +608,11 @@ export default function AdminPage() {
   const [preflightChecklistEnabled, setPreflightChecklistEnabledState] = useState(
     () => getPreflightFeatureEnabled()
   );
+  const [keepInTheKnowEnabled, setKeepInTheKnowEnabled] = useState(false);
+  const [keepInTheKnowCampaignId, setKeepInTheKnowCampaignId] = useState('schedule-views-v1');
+  const [keepInTheKnowAckCount, setKeepInTheKnowAckCount] = useState(0);
+  const [keepInTheKnowBusy, setKeepInTheKnowBusy] = useState(false);
+  const [keepInTheKnowError, setKeepInTheKnowError] = useState<string | null>(null);
   const [logoSettingsLoading, setLogoSettingsLoading] = useState(false);
   const [logoSettingsSaving, setLogoSettingsSaving] = useState(false);
   const [logoSettingsError, setLogoSettingsError] = useState<string | null>(null);
@@ -869,6 +878,8 @@ export default function AdminPage() {
     autoShotTypeFromSpeakers: boolean;
     showLiveSyncStatusBadge: boolean;
     preflightChecklistEnabled?: boolean;
+    keepInTheKnowEnabled?: boolean;
+    keepInTheKnowCampaignId?: string;
     refreshNotice?: RefreshNotice | null;
     updatedAt: string | null;
     needsMigration?: boolean;
@@ -883,6 +894,12 @@ export default function AdminPage() {
     if (settings.preflightChecklistEnabled !== undefined) {
       applyPreflightFeatureEnabled(settings.preflightChecklistEnabled);
       setPreflightChecklistEnabledState(settings.preflightChecklistEnabled);
+    }
+    if (settings.keepInTheKnowEnabled !== undefined) {
+      setKeepInTheKnowEnabled(settings.keepInTheKnowEnabled);
+    }
+    if (settings.keepInTheKnowCampaignId !== undefined) {
+      setKeepInTheKnowCampaignId(settings.keepInTheKnowCampaignId);
     }
     setLogoVariantIdState(settings.logoVariantId);
     setGreenRoomLayoutIdState(settings.greenRoomLayoutId);
@@ -907,6 +924,14 @@ export default function AdminPage() {
       const settings = await fetchAdminAppSettings();
       applyAllLogoSettings(settings);
       setLogoSettingsNeedsMigration(settings.needsMigration === true);
+      try {
+        const stats = await fetchKeepInTheKnowAdminStats();
+        setKeepInTheKnowEnabled(stats.enabled);
+        setKeepInTheKnowCampaignId(stats.campaignId);
+        setKeepInTheKnowAckCount(stats.confirmedCount);
+      } catch {
+        /* stats optional if route not deployed yet */
+      }
     } catch (err) {
       setLogoSettingsError(err instanceof Error ? err.message : 'Failed to load logo settings');
     } finally {
@@ -1036,6 +1061,51 @@ export default function AdminPage() {
       setPreflightTemplateError(msg);
     } finally {
       setLogoSettingsSaving(false);
+    }
+  };
+
+  const refreshKeepInTheKnowStats = async () => {
+    try {
+      const stats = await fetchKeepInTheKnowAdminStats();
+      setKeepInTheKnowEnabled(stats.enabled);
+      setKeepInTheKnowCampaignId(stats.campaignId);
+      setKeepInTheKnowAckCount(stats.confirmedCount);
+    } catch (err) {
+      setKeepInTheKnowError(err instanceof Error ? err.message : 'Failed to load Keep in the Know stats');
+    }
+  };
+
+  const handleKeepInTheKnowChange = async (enabled: boolean) => {
+    if (keepInTheKnowBusy || logoSettingsNeedsMigration) return;
+    setKeepInTheKnowBusy(true);
+    setKeepInTheKnowError(null);
+    try {
+      const settings = await saveAdminKeepInTheKnowEnabled(enabled);
+      applyAllLogoSettings({ ...settings, needsMigration: false });
+      await refreshKeepInTheKnowStats();
+    } catch (err) {
+      setKeepInTheKnowError(err instanceof Error ? err.message : 'Failed to save Keep in the Know');
+    } finally {
+      setKeepInTheKnowBusy(false);
+    }
+  };
+
+  const handleKeepInTheKnowResetCampaign = async () => {
+    if (keepInTheKnowBusy) return;
+    const ok = window.confirm(
+      'Require Keep in the Know again for everyone?\n\nThis starts a new campaign. Users who already confirmed will see the briefing again until they click through.'
+    );
+    if (!ok) return;
+    setKeepInTheKnowBusy(true);
+    setKeepInTheKnowError(null);
+    try {
+      const settings = await resetAdminKeepInTheKnowCampaign();
+      applyAllLogoSettings({ ...settings, needsMigration: false });
+      await refreshKeepInTheKnowStats();
+    } catch (err) {
+      setKeepInTheKnowError(err instanceof Error ? err.message : 'Failed to reset campaign');
+    } finally {
+      setKeepInTheKnowBusy(false);
     }
   };
 
@@ -4707,6 +4777,85 @@ export default function AdminPage() {
               ))}
             </ul>
           )}
+        </section>
+
+        <section id="keep-in-the-know" className="scroll-mt-16 bg-slate-800/80 rounded-xl border border-slate-700/80 p-6 backdrop-blur-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+                Keep in the Know
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                When on, signed-in users see the Event List briefing until they click through every step
+                and confirm. Closing early warns them it will return. Admins can still force-open a
+                preview from the Event List.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshKeepInTheKnowStats()}
+              disabled={keepInTheKnowBusy}
+              className="rounded-lg bg-slate-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-slate-500 disabled:opacity-50"
+            >
+              Refresh
+            </button>
+          </div>
+
+          <label
+            className={`mb-4 flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition-colors ${
+              keepInTheKnowEnabled
+                ? 'border-emerald-500 bg-emerald-950/30 ring-1 ring-emerald-500/40'
+                : 'border-slate-700 bg-slate-900/40 hover:border-slate-500'
+            } ${keepInTheKnowBusy || logoSettingsNeedsMigration ? 'opacity-60' : ''}`}
+          >
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={keepInTheKnowEnabled}
+              disabled={keepInTheKnowBusy || logoSettingsNeedsMigration}
+              onChange={(e) => void handleKeepInTheKnowChange(e.target.checked)}
+            />
+            <span>
+              <span className="block font-semibold text-white">
+                Show Keep in the Know on Event List{' '}
+                <span
+                  className={`ml-1 text-xs font-semibold uppercase tracking-wide ${
+                    keepInTheKnowEnabled ? 'text-emerald-300' : 'text-slate-500'
+                  }`}
+                >
+                  {keepInTheKnowEnabled ? 'On' : 'Off'}
+                </span>
+              </span>
+              <span className="block mt-1 text-sm text-slate-400">
+                Master switch. Off by default until you are ready for the current briefing.
+              </span>
+            </span>
+          </label>
+
+          <div className="mb-3 flex flex-wrap items-center gap-3 text-sm text-slate-400">
+            <span>
+              Campaign{' '}
+              <span className="font-mono text-slate-200">{keepInTheKnowCampaignId}</span>
+            </span>
+            <span className="text-slate-600">·</span>
+            <span>
+              Confirmed{' '}
+              <span className="font-semibold tabular-nums text-white">{keepInTheKnowAckCount}</span>
+            </span>
+          </div>
+
+          {keepInTheKnowError ? (
+            <p className="mb-3 text-sm text-red-300">{keepInTheKnowError}</p>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => void handleKeepInTheKnowResetCampaign()}
+            disabled={keepInTheKnowBusy}
+            className="rounded-lg border border-amber-600/50 bg-amber-950/30 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-900/40 disabled:opacity-50"
+          >
+            Require again for everyone
+          </button>
         </section>
 
         <section id="preflight" className="scroll-mt-16 bg-slate-800/80 rounded-xl border border-slate-700/80 p-6 backdrop-blur-sm">

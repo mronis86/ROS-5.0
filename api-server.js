@@ -57,7 +57,8 @@ const {
 } = require('./lib/run-of-show-event-date');
 const { installOpsAlerts, createOpsErrorHandler } = require('./lib/ops-alerts');
 const { registerUserReportRoutes } = require('./lib/user-report');
-const { registerAppSettingsRoutes } = require('./lib/app-settings');
+const { registerAppSettingsRoutes, readAppSettingsRow, ensureAppSettingsColumns } = require('./lib/app-settings');
+const { registerKeepInTheKnowRoutes, ensureAcksTable } = require('./lib/keep-in-the-know');
 const { registerFeatureUpdatesRoutes } = require('./lib/feature-updates');
 const { registerElevenLabsVogRoutes } = require('./lib/elevenlabs-vog');
 const {
@@ -1333,6 +1334,23 @@ app.use(createDisplayPollTrackerMiddleware());
 registerAuthRoutes(app, pool, { requireAdminAuth });
 registerUserReportRoutes(app, pool);
 registerAppSettingsRoutes(app, pool, { requireAdminAccess });
+registerKeepInTheKnowRoutes(app, pool, {
+  requireAdminAccess,
+  getCampaignConfig: async () => {
+    try {
+      await ensureAppSettingsColumns(pool);
+      await ensureAcksTable(pool);
+      const settings = await readAppSettingsRow(pool);
+      return {
+        enabled: !!settings.keepInTheKnowEnabled,
+        campaignId: settings.keepInTheKnowCampaignId,
+      };
+    } catch (err) {
+      console.warn('[keep-in-the-know] getCampaignConfig failed:', err?.message || err);
+      return { enabled: false, campaignId: 'schedule-views-v1' };
+    }
+  },
+});
 registerFeatureUpdatesRoutes(app, pool, { requireAdminAccess });
 registerElevenLabsVogRoutes(app, { requireAdminAccess });
 registerEventVogScriptRoutes(app, { pool, userCanAccessEvent, broadcastUpdate });
