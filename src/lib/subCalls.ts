@@ -27,6 +27,13 @@ export const SUB_CALL_DETAIL_MAX = 40;
 const SUB_CUE_LINE_RE =
   /^(?:cue\s*)?(\d+)\.(\d+)\s*(?::|[-–—]|\)|\.)\s*(.+)$/i;
 
+/**
+ * Find Cue N.N (or N.N) entries even when several share one flattened line
+ * (common with nested Notes &lt;div&gt;s that look like separate rows in the editor).
+ */
+const SUB_CUE_FIND_RE =
+  /(?:cue\s*)?(\d+)\.(\d+)\s*(?::|[-–—]|\)|\.)\s*(.+?)(?=\s*(?:cue\s*)?\d+\.\d+\s*(?::|[-–—]|\)|\.)|$)/gi;
+
 export function newSubCallId(): string {
   return `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -105,11 +112,14 @@ export function formatSubCallChip(c: SubCall): {
 }
 
 function notesToPlainLines(notes: string): string[] {
+  // Opening AND closing block tags → newlines so nested Notes <div>s
+  // (which look like separate rows in the editor) do not collapse together.
   const plain = String(notes || '')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<\/div>/gi, '\n')
-    .replace(/<\/li>/gi, '\n')
+    .replace(
+      /<\/?(?:p|div|li|h[1-6]|tr|blockquote|section|article)(?:\s[^>]*)?>/gi,
+      '\n'
+    )
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
@@ -135,6 +145,7 @@ export function parentCueMajor(cueField?: string | null): string | null {
  *   Cue 22.1: Settle, presenters at podium…
  *   22.2: Finalists slide
  * Skips the parent "Cue 22:" line (no decimal).
+ * Also recovers Cue N.N entries jammed onto one flattened line.
  */
 export function parseSubCallsFromNotes(
   notes: string,
@@ -144,16 +155,12 @@ export function parseSubCallsFromNotes(
   const out: SubCall[] = [];
   const seen = new Set<string>();
 
-  for (const line of notesToPlainLines(notes)) {
-    const m = line.match(SUB_CUE_LINE_RE);
-    if (!m) continue;
-    const major = m[1];
-    const minor = m[2];
-    if (parent != null && major !== parent) continue;
-    const text = String(m[3] || '').trim();
-    if (!text) continue;
+  const pushMatch = (major: string, minor: string, detailRaw: string) => {
+    if (parent != null && major !== parent) return;
+    const text = String(detailRaw || '').trim();
+    if (!text) return;
     const key = `${major}.${minor}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) return;
     seen.add(key);
     out.push({
       id: `note:${key}`,
@@ -163,6 +170,20 @@ export function parseSubCallsFromNotes(
       called: false,
       fromNotes: true,
     });
+  };
+
+  for (const line of notesToPlainLines(notes)) {
+    const m = line.match(SUB_CUE_LINE_RE);
+    if (m) {
+      pushMatch(m[1], m[2], m[3]);
+      continue;
+    }
+    // Nested editor divs can leave several Cue N.N:… chunks on one plain line.
+    SUB_CUE_FIND_RE.lastIndex = 0;
+    let gm: RegExpExecArray | null;
+    while ((gm = SUB_CUE_FIND_RE.exec(line)) !== null) {
+      pushMatch(gm[1], gm[2], gm[3]);
+    }
   }
   return out;
 }
