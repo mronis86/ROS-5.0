@@ -2,7 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { RefreshNotice } from '../lib/appSettings';
 import { ROS_APP_VERSION } from '../lib/rosVersion';
-import { isBehindRefreshNotice, subscribeRefreshNotice } from '../lib/rosVersionPoll';
+import {
+  ackRefreshNotice,
+  isBehindRefreshNotice,
+  shouldShowRefreshNotice,
+  subscribeRefreshNotice,
+} from '../lib/rosVersionPoll';
 
 const SKIP_PATHS = new Set([
   '/admin',
@@ -15,8 +20,8 @@ const SKIP_PATHS = new Set([
 ]);
 
 /**
- * Shown only after Admin pushes a refresh notice — not on every Cloudflare deploy.
- * Clock / Green Room / Director stay on the current bundle until the operator clicks Refresh.
+ * Shown after Admin clicks "Notify users to refresh" — not on every Cloudflare deploy.
+ * Re-notify (same version) shows again until each tab clicks Refresh for that notice.
  */
 const NewVersionBanner: React.FC = () => {
   const location = useLocation();
@@ -24,7 +29,11 @@ const NewVersionBanner: React.FC = () => {
 
   useEffect(() => subscribeRefreshNotice(setNotice), []);
 
-  if (!notice || SKIP_PATHS.has(location.pathname) || !isBehindRefreshNotice(notice)) return null;
+  if (!notice || SKIP_PATHS.has(location.pathname) || !shouldShowRefreshNotice(notice)) {
+    return null;
+  }
+
+  const behind = isBehindRefreshNotice(notice);
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-[230] flex justify-center px-3 pt-3">
@@ -32,13 +41,16 @@ const NewVersionBanner: React.FC = () => {
         <div className="min-w-0">
           <p className="text-sm font-semibold text-amber-200">Please refresh ROS</p>
           <p className="text-xs text-slate-400">
-            Admin asked everyone to load {notice.version}. This tab is {ROS_APP_VERSION}. Live clocks
-            are not reloaded automatically.
+            Admin asked everyone to load {notice.version}. This tab is {ROS_APP_VERSION}
+            {behind ? ' (behind)' : ''}. Live clocks are not reloaded automatically.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => {
+            ackRefreshNotice(notice);
+            window.location.reload();
+          }}
           className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-amber-400"
         >
           Refresh

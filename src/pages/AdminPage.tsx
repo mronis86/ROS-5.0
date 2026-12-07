@@ -3489,7 +3489,9 @@ export default function AdminPage() {
                 </h3>
                 <p className="text-slate-300 text-sm mt-1 max-w-2xl">
                   Deploys do not prompt users. When you are done with updates, notify everyone to
-                  refresh. Extra pushes that day stay quiet until you click again.
+                  refresh — the banner shows on ROS / Guest / Director / clocks until each person
+                  clicks Refresh (even if they already have this version). Click Notify again anytime
+                  to re-prompt; no need to Clear first. Banner is hidden on Admin and LED/health pages.
                 </p>
                 <p className="text-slate-400 text-xs mt-2 font-mono">
                   {refreshNotice?.version

@@ -7,8 +7,9 @@ import {
   type RosVersionInfo,
 } from './rosVersion';
 
-const POLL_MS = 45_000;
-const FIRST_CHECK_MS = 8_000;
+const POLL_MS = 12_000;
+const FIRST_CHECK_MS = 1_500;
+const ACK_STORAGE_KEY = 'ros.refreshNotice.ackedAt';
 
 export type RemoteRosVersion = RosVersionInfo;
 
@@ -41,7 +42,7 @@ export async function fetchLiveRosVersion(): Promise<RosVersionInfo> {
   };
 }
 
-/** True when this tab is older than the version Admin asked people to load. */
+/** True when this tab's bundled build is older than the notice target. */
 export function isBehindRefreshNotice(notice: RefreshNotice | null | undefined): boolean {
   if (!notice?.version) return false;
   const noticeDate = String(notice.date || '');
@@ -52,6 +53,40 @@ export function isBehindRefreshNotice(notice: RefreshNotice | null | undefined):
     return ROS_APP_VERSION_SEQ < noticeSeq;
   }
   return notice.version !== ROS_APP_VERSION;
+}
+
+function noticeAckToken(notice: RefreshNotice): string {
+  // Prefer timestamp so re-notifying the same version shows again.
+  return String(notice.at || `${notice.version}|${notice.date}|${notice.seq}`);
+}
+
+export function hasAckedRefreshNotice(notice: RefreshNotice | null | undefined): boolean {
+  if (!notice?.version || typeof sessionStorage === 'undefined') return false;
+  try {
+    return sessionStorage.getItem(ACK_STORAGE_KEY) === noticeAckToken(notice);
+  } catch {
+    return false;
+  }
+}
+
+/** Mark this Admin notify as handled in this tab (after Refresh click). */
+export function ackRefreshNotice(notice: RefreshNotice | null | undefined): void {
+  if (!notice?.version || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(ACK_STORAGE_KEY, noticeAckToken(notice));
+  } catch {
+    /* private mode */
+  }
+}
+
+/**
+ * Show the banner when Admin has an active notice and this tab has not refreshed
+ * for that notify yet. Also always show if the bundled build is still behind.
+ */
+export function shouldShowRefreshNotice(notice: RefreshNotice | null | undefined): boolean {
+  if (!notice?.version) return false;
+  if (isBehindRefreshNotice(notice)) return true;
+  return !hasAckedRefreshNotice(notice);
 }
 
 /**
