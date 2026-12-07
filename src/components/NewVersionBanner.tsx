@@ -34,16 +34,18 @@ const NewVersionBanner: React.FC = () => {
   }
 
   const behind = isBehindRefreshNotice(notice);
+  const body = behind
+    ? `You're on ${ROS_APP_VERSION}. Refresh to load ${notice.version}.`
+    : `Admin asked everyone to refresh. You're already on ${notice.version} — refresh anyway to sync this tab.`;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-[230] flex justify-center px-3 pt-3">
       <div className="pointer-events-auto flex max-w-xl items-center gap-3 rounded-xl border border-amber-500/60 bg-slate-900/95 px-4 py-2.5 shadow-2xl backdrop-blur">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-amber-200">Please refresh ROS</p>
-          <p className="text-xs text-slate-400">
-            Admin asked everyone to load {notice.version}. This tab is {ROS_APP_VERSION}
-            {behind ? ' (behind)' : ''}. Live clocks are not reloaded automatically.
+          <p className="text-sm font-semibold text-amber-200">
+            {behind ? 'Update available' : 'Please refresh'}
           </p>
+          <p className="text-xs text-slate-400">{body}</p>
         </div>
         <button
           type="button"
