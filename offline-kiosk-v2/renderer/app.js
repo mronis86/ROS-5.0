@@ -3540,66 +3540,16 @@ function syncWlPageZoomButtons() {
     if (el) {
       el.textContent = label;
       el.title = id
-        ? `Browser zoom for ${findDisplay(id)?.name || id} only (Ctrl± / Ctrl+0)`
-        : 'Reset browser zoom to 100%';
+        ? `Page zoom for ${findDisplay(id)?.name || id} only — other cards stay put`
+        : 'Reset page zoom to 100%';
     }
   }
 }
 
-const WL_MOD_CTRL = 1 << 2;
-/** Windows VK codes for Chromium Ctrl+/- / Ctrl+0 page zoom. */
-const WL_VK_OEM_PLUS = 0xbb;
-const WL_VK_OEM_MINUS = 0xbd;
-const WL_VK_0 = 0x30;
-
 /**
- * Chromium page zoom on one WebLinked source (CEF Ctrl±), not CSS display scale.
- * Scoped with ?source= so other cards stay untouched.
- */
-async function wlSendCtrlKey(source, keyCode) {
-  if (!window.kiosk?.weblinkedSendInput) {
-    return { ok: false, error: 'Page zoom only available in the Electron kiosk.' };
-  }
-  try {
-    if (!wlInteractive) setWlInteractive(true);
-    await window.kiosk.weblinkedSendInput({ type: 'focus', focused: true, source });
-    const mods = WL_MOD_CTRL;
-    await window.kiosk.weblinkedSendInput({
-      type: 'key',
-      action: 'down',
-      key_code: keyCode,
-      character: 0,
-      modifiers: mods,
-      source,
-    });
-    await window.kiosk.weblinkedSendInput({
-      type: 'key',
-      action: 'up',
-      key_code: keyCode,
-      character: 0,
-      modifiers: mods,
-      source,
-    });
-    return { ok: true, source };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'Zoom failed' };
-  }
-}
-
-/** Clear leftover CSS zoom so it cannot stack on top of browser zoom. */
-async function clearWlCssZoom(source) {
-  if (!window.kiosk?.weblinkedExecuteScript || !source) return;
-  const script =
-    "(function(){try{document.documentElement.style.zoom='';if(document.body)document.body.style.zoom='';}catch(e){}})();";
-  try {
-    await window.kiosk.weblinkedExecuteScript({ source, script });
-  } catch {
-    /* ignore */
-  }
-}
-
-/**
- * Apply absolute Chromium zoom for one card: Ctrl+0, then ± steps.
+ * Per-card page zoom via CSS on that WebLinked source only (?source=).
+ * CEF Ctrl± / browser zoom is process-shared and often ignored offscreen —
+ * that made −/+ appear dead or zoom every Enabled display together.
  */
 async function applyWlPageZoom(id, { quiet = false } = {}) {
   const row = findDisplay(id);
@@ -3613,29 +3563,30 @@ async function applyWlPageZoom(id, { quiet = false } = {}) {
     if (!quiet) setDisplayNote(`Enable ${row.name} before zooming.`);
     return { ok: false, error: 'Display disabled' };
   }
-  if (!window.kiosk?.weblinkedSendInput) {
+  if (!window.kiosk?.weblinkedExecuteScript) {
     if (!quiet) setDisplayNote('Page zoom only available in the Electron kiosk.');
     return { ok: false, error: 'Bridge unavailable' };
   }
 
-  await clearWlCssZoom(source);
-
   const steps = getDisplayZoomSteps(id);
-  const reset = await wlSendCtrlKey(source, WL_VK_0);
-  if (!reset?.ok) {
-    if (!quiet) setDisplayNote(reset?.error || `Zoom failed · ${row.name}`);
-    return reset || { ok: false };
-  }
-  const keyCode = steps > 0 ? WL_VK_OEM_PLUS : WL_VK_OEM_MINUS;
-  const n = Math.abs(steps);
-  for (let i = 0; i < n; i += 1) {
-    const step = await wlSendCtrlKey(source, keyCode);
-    if (!step?.ok) {
-      if (!quiet) setDisplayNote(step?.error || `Zoom failed · ${row.name}`);
-      return step || { ok: false };
+  // Same ladder as Chromium (~20% per step), applied only inside this source’s page.
+  const factor = Math.pow(1.2, steps);
+  const zoomCss = steps === 0 ? '' : String(Number(factor.toFixed(4)));
+  const script = `(function(){try{var z=${JSON.stringify(
+    zoomCss
+  )};document.documentElement.style.zoom=z;if(document.body)document.body.style.zoom='';}catch(e){}})();`;
+  try {
+    const result = await window.kiosk.weblinkedExecuteScript({ source, script });
+    if (!result?.ok) {
+      if (!quiet) setDisplayNote(result?.error || `Zoom failed · ${row.name}`);
+      return result || { ok: false };
     }
+    return { ok: true, steps, source, zoom: zoomCss || '1' };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : 'Zoom failed';
+    if (!quiet) setDisplayNote(error);
+    return { ok: false, error };
   }
-  return { ok: true, steps, source };
 }
 
 /** Zoom the selected WebLinked display page in / out / reset — this card only. */
@@ -3655,8 +3606,8 @@ async function wlPageZoom(delta) {
   const row = findDisplay(id);
   setDisplayNote(
     delta === 0
-      ? `Browser zoom reset · ${row?.name || id}`
-      : `Browser zoom ${wlPageZoomLabel(next)} · ${row?.name || id}`
+      ? `Page zoom reset · ${row?.name || id} only`
+      : `Page zoom ${wlPageZoomLabel(next)} · ${row?.name || id} only`
   );
   return { ok: true, steps: next };
 }
