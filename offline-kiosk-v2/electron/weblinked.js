@@ -1160,6 +1160,7 @@ async function getEngineState({ source = null } = {}) {
       outputs: Array.isArray(state?.outputs) ? state.outputs : [],
       format: state?.format || '',
       displays: Array.isArray(state?.displays) ? state.displays : [],
+      decklinkDevices: Array.isArray(state?.decklink_devices) ? state.decklink_devices : [],
     };
   } catch (e) {
     return {
@@ -1288,7 +1289,17 @@ async function applySimpleSettings(payload = {}) {
         wantDisp != null &&
         Number.isFinite(Number(wantDisp)) &&
         Number(haveDisp) !== Number(wantDisp);
-      if (nameChanged || displayChanged) {
+      const wantDevice = addBody?.device_index;
+      const haveDevice = have.device_index ?? have.options?.device_index ?? null;
+      const deviceChanged =
+        wantDevice != null &&
+        Number.isFinite(Number(wantDevice)) &&
+        Number(haveDevice) !== Number(wantDevice);
+      const wantKeying = addBody?.options?.keying ?? '';
+      const haveKeying = have.options?.keying ?? have.keying ?? '';
+      const keyingChanged =
+        kind === 'decklink' && String(wantKeying || '') !== String(haveKeying || '');
+      if (nameChanged || displayChanged || deviceChanged || keyingChanged) {
         const updated = await postApi(
           '/api/output/update',
           {
@@ -1299,9 +1310,13 @@ async function applySimpleSettings(payload = {}) {
         );
         if (!updated.ok) return updated;
         notes.push(
-          displayChanged
-            ? `${kind} → display ${wantDisp}`
-            : `${kind} → ${addBody.name}`
+          deviceChanged
+            ? `${kind} → device ${wantDevice}`
+            : keyingChanged
+              ? `${kind} → keying ${wantKeying || 'fill'}`
+              : displayChanged
+                ? `${kind} → display ${wantDisp}`
+                : `${kind} → ${addBody.name}`
         );
         await refreshOutputs();
         return { ok: true };
@@ -1353,11 +1368,20 @@ async function applySimpleSettings(payload = {}) {
   }
 
   if (typeof want.decklink === 'boolean') {
+    const deckIndex = Number.isFinite(Number(payload.decklinkDevice))
+      ? Math.max(0, Math.floor(Number(payload.decklinkDevice)))
+      : 0;
+    const keyingRaw =
+      typeof payload.decklinkKeying === 'string' ? payload.decklinkKeying.trim() : '';
+    const keying =
+      keyingRaw === 'external' || keyingRaw === 'internal' ? keyingRaw : '';
+    const deckOptions = {};
+    if (keying) deckOptions.keying = keying;
     const r = await syncKind('decklink', want.decklink, {
       kind: 'decklink',
       name: 'DeckLink',
-      device_index: 0,
-      options: {},
+      device_index: deckIndex,
+      options: deckOptions,
     });
     if (!r.ok) return { ...r, notes };
   }

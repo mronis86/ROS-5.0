@@ -78,6 +78,8 @@ function defaultWlSettingsForDisplay(row) {
     previewFactor: 4,
     sharedName: defaultNdiNameForDisplay(row),
     screenDisplay: 0,
+    decklinkDevice: 0,
+    decklinkKeying: '',
     // Alpha off by default: Spark / many receivers show blank on BGRA keyed NDI.
     ndi: [{ name: defaultNdiNameForDisplay(row), alpha: false }],
     outputs: {
@@ -105,6 +107,12 @@ function normalizeWlSettings(raw, row) {
   const screenDisplay = Number.isFinite(Number(src.screenDisplay))
     ? Math.max(0, Math.floor(Number(src.screenDisplay)))
     : fallback.screenDisplay;
+  const decklinkDevice = Number.isFinite(Number(src.decklinkDevice))
+    ? Math.max(0, Math.floor(Number(src.decklinkDevice)))
+    : fallback.decklinkDevice;
+  const keyingRaw = typeof src.decklinkKeying === 'string' ? src.decklinkKeying.trim() : '';
+  const decklinkKeying =
+    keyingRaw === 'external' || keyingRaw === 'internal' ? keyingRaw : '';
   return {
     format: typeof src.format === 'string' && src.format.trim() ? src.format.trim() : fallback.format,
     previewFactor: [1, 2, 4, 8].includes(Number(src.previewFactor))
@@ -115,6 +123,8 @@ function normalizeWlSettings(raw, row) {
         ? src.sharedName.trim()
         : fallback.sharedName,
     screenDisplay,
+    decklinkDevice,
+    decklinkKeying,
     ndi: ndi.length ? ndi : fallback.ndi,
     outputs: {
       ndi: typeof outs.ndi === 'boolean' ? outs.ndi : true,
@@ -287,6 +297,8 @@ const state = {
   displays: loadDisplays(),
   /** @type {{ index: number, label: string, primary?: boolean }[]} */
   systemDisplays: [],
+  /** @type {Array<{ index: number, name?: string, has_output?: boolean, has_input?: boolean, duplex?: string, profile?: string, note?: string, external_key?: boolean, internal_key?: boolean }>} */
+  decklinkDevices: [],
   /** @type {string[]} display ids with a live WebLinked source */
   armedDisplayIds: [],
   /** which card's pipeline the dock/overlay preview is showing */
@@ -2890,6 +2902,18 @@ function syncWlScreenSectionEnabled() {
   if (sel) sel.disabled = !on;
 }
 
+function syncWlDeckLinkSectionEnabled() {
+  const on = Boolean($('#wlOutDeckLink')?.checked) && !$('#wlOutDeckLink')?.disabled;
+  const section = $('#wlDeckLinkSection');
+  if (section) section.classList.toggle('is-disabled', !on);
+  const device = $('#wlDeckLinkDevice');
+  if (device) device.disabled = !on;
+  const keying = $('#wlDeckLinkKeying');
+  if (keying) keying.disabled = !on;
+  const refresh = $('#wlDeckLinkRefreshBtn');
+  if (refresh) refresh.disabled = !on;
+}
+
 function fillWlScreenDisplayOptions(displays, selectedIndex = 0) {
   const sel = $('#wlScreenDisplay');
   if (!sel) return;
@@ -2908,6 +2932,110 @@ function fillWlScreenDisplayOptions(displays, selectedIndex = 0) {
   }
   const max = list.length - 1;
   sel.value = String(Math.min(want, Math.max(0, max)));
+}
+
+function formatWlDeckLinkLabel(device) {
+  const name = String(device?.name || `DeckLink ${device?.index ?? 0}`).trim();
+  const bits = [];
+  if (device?.has_output) bits.push('Output');
+  else if (device?.duplex === 'inactive') bits.push('Parked — change Desktop Video profile');
+  else if (device?.has_input) bits.push('Capture mapping');
+  else bits.push('Parked — no I/O');
+  if (device?.has_input && device?.has_output) bits.push('In');
+  if (device?.profile) bits.push(String(device.profile));
+  else if (device?.duplex && device.duplex !== 'inactive') bits.push(String(device.duplex));
+  if (device?.external_key) bits.push('ext key');
+  if (device?.internal_key) bits.push('int key');
+  return `[${device?.index ?? 0}] ${name}${bits.length ? ` — ${bits.join(', ')}` : ''}`;
+}
+
+function updateWlDeckLinkHint() {
+  const hint = $('#wlDeckLinkHint');
+  if (!hint) return;
+  const sel = $('#wlDeckLinkDevice');
+  const list = Array.isArray(state.decklinkDevices) ? state.decklinkDevices : [];
+  const idx = Number(sel?.value);
+  const device = list.find((d) => Number(d.index) === idx);
+  const outputs = list.filter((d) => d.has_output).length;
+  if (!list.length) {
+    hint.textContent =
+      'No DeckLink devices found. Install Blackmagic Desktop Video, then start WebLinked and reopen settings.';
+    return;
+  }
+  if (device?.note) {
+    hint.textContent = device.note;
+    return;
+  }
+  if (outputs === 0) {
+    hint.textContent =
+      'No sub-device reports Output yet. For DeckLink 8K Pro: open Blackmagic Desktop Video Setup → pick a profile that activates the SDI ports you need (e.g. 4 sub-devices half duplex) → set those connectors to Playback/Output → Apply → Refresh list. Parked rows cannot output until the profile activates them.';
+    return;
+  }
+  hint.textContent =
+    'Pick a row marked Output. Key + fill uses two SDI connectors; Overlay uses the card keyer.';
+}
+
+function fillWlDeckLinkDeviceOptions(devices, selectedIndex = 0) {
+  const sel = $('#wlDeckLinkDevice');
+  if (!sel) return;
+  const list = Array.isArray(devices) ? devices : [];
+  const want = Number.isFinite(Number(selectedIndex))
+    ? Math.max(0, Math.floor(Number(selectedIndex)))
+    : 0;
+  sel.innerHTML = '';
+
+  if (!list.length) {
+    const opt = document.createElement('option');
+    opt.value = String(want);
+    opt.textContent =
+      'No DeckLink devices found (is Desktop Video installed / WebLinked running?)';
+    sel.appendChild(opt);
+    sel.value = opt.value;
+    updateWlDeckLinkHint();
+    return;
+  }
+
+  let firstOutputIndex = null;
+  for (const d of list) {
+    const opt = document.createElement('option');
+    opt.value = String(d.index);
+    opt.textContent = formatWlDeckLinkLabel(d);
+    if (d.note) opt.title = String(d.note);
+    if (d.has_output && firstOutputIndex == null) {
+      firstOutputIndex = Number(d.index);
+    }
+    sel.appendChild(opt);
+  }
+
+  if (list.some((d) => Number(d.index) === want)) {
+    sel.value = String(want);
+  } else if (firstOutputIndex != null) {
+    sel.value = String(firstOutputIndex);
+  } else {
+    sel.value = String(list[0].index);
+  }
+  updateWlDeckLinkHint();
+}
+
+async function refreshWlDeckLinkDevices() {
+  if (!window.kiosk?.weblinkedGetState) return;
+  setWlSettingsNote('Refreshing DeckLink list…');
+  try {
+    const result = await window.kiosk.weblinkedGetState();
+    if (!result?.ok) {
+      setWlSettingsNote(result?.error || 'Could not refresh DeckLink list');
+      return;
+    }
+    state.decklinkDevices = Array.isArray(result.decklinkDevices) ? result.decklinkDevices : [];
+    const selected = Number($('#wlDeckLinkDevice')?.value || 0);
+    fillWlDeckLinkDeviceOptions(state.decklinkDevices, selected);
+    const outs = state.decklinkDevices.filter((d) => d.has_output).length;
+    setWlSettingsNote(
+      `SDI list refreshed · ${outs}/${state.decklinkDevices.length} report Output`
+    );
+  } catch (e) {
+    setWlSettingsNote(e instanceof Error ? e.message : 'DeckLink refresh failed');
+  }
 }
 
 /** Machine-wide NDI Access Manager NIC (not per card). */
@@ -2963,6 +3091,8 @@ function collectWlSettingsFromForm() {
       previewFactor: Number($('#wlPreviewFactor')?.value || 4),
       sharedName: ($('#wlSharedName')?.value || '').trim(),
       screenDisplay: Number($('#wlScreenDisplay')?.value || 0),
+      decklinkDevice: Number($('#wlDeckLinkDevice')?.value || 0),
+      decklinkKeying: ($('#wlDeckLinkKeying')?.value || '').trim(),
       ndi: ndiOn ? collectWlNdiRows() : [],
       outputs: {
         ndi: ndiOn,
@@ -2984,6 +3114,8 @@ function wlSettingsToPayload(settings, row, { save = false } = {}) {
     previewFactor: s.previewFactor,
     sharedName: s.sharedName,
     screenDisplay: s.screenDisplay,
+    decklinkDevice: s.decklinkDevice,
+    decklinkKeying: s.decklinkKeying,
     ndi: s.outputs.ndi ? s.ndi : [],
     outputs: {
       preview: true,
@@ -3033,8 +3165,11 @@ function fillWlSettingsForm(settings, backends = []) {
 
   const sharedName = $('#wlSharedName');
   if (sharedName) sharedName.value = s.sharedName;
+  const deckKeying = $('#wlDeckLinkKeying');
+  if (deckKeying) deckKeying.value = s.decklinkKeying || '';
   renderWlNdiRows(s.ndi);
   fillWlScreenDisplayOptions(state.systemDisplays || [], s.screenDisplay);
+  fillWlDeckLinkDeviceOptions(state.decklinkDevices || [], s.decklinkDevice);
 
   gateWlBackend('#wlOutNdi', 'ndi', backends);
   gateWlBackend('#wlOutShared', 'shared', backends);
@@ -3043,6 +3178,7 @@ function fillWlSettingsForm(settings, backends = []) {
   gateWlBackend('#wlOutOmt', 'omt', backends);
   syncWlNdiSectionEnabled();
   syncWlScreenSectionEnabled();
+  syncWlDeckLinkSectionEnabled();
   void refreshWlNdiNetworkSelect();
 }
 
@@ -3099,12 +3235,18 @@ async function openSimpleWlSettings(displayId) {
     baseUrl: result.baseUrl || null,
     port: result.baseUrl ? Number(new URL(result.baseUrl).port) || null : null,
   };
+  state.decklinkDevices = Array.isArray(result.decklinkDevices) ? result.decklinkDevices : [];
   renderWebLinkedStatus();
 
   fillWlSettingsForm(row.wlSettings || defaultWlSettingsForDisplay(row), result.compiledBackends || []);
 
   const created = result.createdSource ? ' · started main source' : '';
-  setWlSettingsNote(`Card · ${row.name} · ${result.baseUrl || ''}${created}`);
+  const deckOut = state.decklinkDevices.filter((d) => d.has_output).length;
+  const deckNote =
+    state.decklinkDevices.length > 0
+      ? ` · SDI ${deckOut}/${state.decklinkDevices.length} output-capable`
+      : '';
+  setWlSettingsNote(`Card · ${row.name} · ${result.baseUrl || ''}${created}${deckNote}`);
   setDisplayNote(`${row.name} settings ready.`);
 }
 
@@ -4880,6 +5022,9 @@ async function bootstrap() {
   });
   $('#wlOutNdi')?.addEventListener('change', () => syncWlNdiSectionEnabled());
   $('#wlOutScreen')?.addEventListener('change', () => syncWlScreenSectionEnabled());
+  $('#wlOutDeckLink')?.addEventListener('change', () => syncWlDeckLinkSectionEnabled());
+  $('#wlDeckLinkDevice')?.addEventListener('change', () => updateWlDeckLinkHint());
+  $('#wlDeckLinkRefreshBtn')?.addEventListener('click', () => void refreshWlDeckLinkDevices());
   $('#wlRasterSelect')?.addEventListener('change', () => {
     fillWlRateSelect($('#wlRateSelect')?.value || 'p50');
   });

@@ -785,6 +785,25 @@
           <p class="wl-settings-hint">Which physical monitor gets the Screen output on this PC.</p>
         </div>
 
+        <div id="wlDeckLinkSection" class="wl-decklink-section">
+          <div class="wl-ndi-head">
+            <label class="wl-settings-label" for="wlDeckLinkDevice">SDI output (Blackmagic)</label>
+            <button type="button" class="ghost-btn wl-ndi-add" id="wlDeckLinkRefreshBtn">Refresh list</button>
+          </div>
+          <select id="wlDeckLinkDevice" class="wl-settings-select" aria-label="DeckLink SDI device">
+            <option value="0">Start WebLinked to list cards…</option>
+          </select>
+          <label class="wl-settings-label" for="wlDeckLinkKeying">SDI mode</label>
+          <select id="wlDeckLinkKeying" class="wl-settings-select" aria-label="DeckLink keying mode">
+            <option value="">Fill only</option>
+            <option value="external">Key + fill</option>
+            <option value="internal">Overlay</option>
+          </select>
+          <p class="wl-settings-hint" id="wlDeckLinkHint">
+            Turn on SDI (Blackmagic) above, then pick which DeckLink sub-device gets this card’s picture.
+          </p>
+        </div>
+
         <label class="wl-settings-label" for="wlSharedName">Spout name</label>
         <input id="wlSharedName" class="wl-settings-input" type="text" value="WebLinked" maxlength="64" />
 
