@@ -840,9 +840,16 @@ const RunOfShowMobilePage: React.FC = () => {
         event_date: rosData.event_date || event.date,
         schedule_items: updatedItems,
         custom_columns: Array.isArray(rosData.custom_columns) ? rosData.custom_columns : [],
-        settings: rosData.settings || {}
+        settings: rosData.settings || {},
+        version: rosData.version ?? null,
+        schedule_row_patch: true,
+        edited_item_ids: [selectedItem.id],
       };
-      const result = await DatabaseService.saveRunOfShowData(payload);
+      const result = await DatabaseService.saveRunOfShowData(payload, {
+        userId: 'mobile',
+        userName: 'Mobile Editor',
+        userRole: 'EDITOR',
+      });
       if (result) setRosData(result);
       setShotDraft(nextShotType);
       setSaveMessage('Saved');

@@ -744,9 +744,10 @@ const EventListPage: React.FC = () => {
               timezone: updatedEvent.timezone,
               lastSaved: new Date().toISOString()
             },
+            version: existingData.version ?? null,
             last_modified_by: user?.id,
             last_modified_by_name: (user as any)?.user_metadata?.full_name || user?.email || 'Unknown User',
-            last_modified_by_role: (user as any)?.user_metadata?.role || 'Unknown'
+            last_modified_by_role: (user as any)?.user_metadata?.role || 'EDITOR'
           });
           console.log('✅ Run of Show data updated via API');
         } else {

@@ -6949,23 +6949,29 @@ app.post('/api/run-of-show-data', async (req, res) => {
       }
     }
 
-    // Optimistic concurrency: if client sent a version, it must match the DB
+    // Optimistic concurrency: existing docs require a matching version so a stale
+    // Editor/Operator/Viewer tab cannot silently overwrite newer work (Sync / autosave).
+    // Quick Mode is exempt — it owns its own event clock and often has no prior version.
     const dbVersion = currentRow ? Number(currentRow.version ?? 1) : null;
-    if (
-      currentRow &&
-      expectedVersion != null &&
-      expectedVersion !== '' &&
-      !Number.isNaN(Number(expectedVersion)) &&
-      Number(expectedVersion) !== dbVersion
-    ) {
-      console.warn(
-        `⚠️ Version conflict for event ${event_id}: client=${expectedVersion} db=${dbVersion}`
-      );
-      return res.status(409).json({
-        error: 'version_conflict',
-        message: 'Schedule was updated by someone else. Reload and try again.',
-        current: currentRow,
-      });
+    const isQuickModeSave =
+      incomingSettings?.quickMode === true ||
+      String(incomingSettings?.source || '').toLowerCase() === 'quick-mode';
+    if (currentRow && !isQuickModeSave) {
+      const hasVersion =
+        expectedVersion != null &&
+        expectedVersion !== '' &&
+        !Number.isNaN(Number(expectedVersion));
+      if (!hasVersion || Number(expectedVersion) !== dbVersion) {
+        console.warn(
+          `⚠️ Version conflict for event ${event_id}: client=${expectedVersion} db=${dbVersion} (missing=${!hasVersion})`
+        );
+        return res.status(409).json({
+          error: 'version_conflict',
+          message:
+            'Schedule was updated elsewhere (or this tab is stale). Reload — your save was blocked so newer work is not overwritten.',
+          current: currentRow,
+        });
+      }
     }
 
     // Preserve rows locked by someone other than this saver (server-side safety net)

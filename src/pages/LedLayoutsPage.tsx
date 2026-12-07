@@ -444,6 +444,7 @@ const LedLayoutsPage: React.FC = () => {
         schedule_items: updatedSchedule,
         custom_columns: existing?.custom_columns || runOfShowMeta?.custom_columns || [],
         settings: baseSettings,
+        version: existing?.version ?? (runOfShowMeta as any)?.version ?? null,
       });
 
       setRunOfShowMeta((prev) => ({

@@ -116,6 +116,7 @@ export async function persistLedEventSettings(
       schedule_items: options.scheduleItems || existing?.schedule_items || [],
       custom_columns: options.customColumns || existing?.custom_columns || [],
       settings: baseSettings,
+      version: existing?.version ?? null,
     });
 
     return !!result;

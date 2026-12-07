@@ -6697,7 +6697,7 @@ const RunOfShowPage: React.FC = () => {
       console.error('❌ Error loading CUE state from API:', error);
     }
   };
-  // Backup schedule data to prevent data loss
+  // Flush schedule to API (versioned) — never blind-overwrite a newer server copy
   const backupScheduleData = async () => {
     if (!event?.id || !user?.id) return;
     if (currentUserRole === 'VIEWER') {
@@ -6706,10 +6706,13 @@ const RunOfShowPage: React.FC = () => {
     }
     
     try {
-      console.log('🔄 Backing up schedule data...');
-      
-      // Include current settings to prevent data loss
-      await DatabaseService.saveRunOfShowData({
+      console.log('🔄 Flushing schedule data (versioned)...');
+      if (flushSaveToAPIRef.current) {
+        await flushSaveToAPIRef.current();
+        console.log('✅ Schedule flush complete');
+        return;
+      }
+      const result = await DatabaseService.saveRunOfShowData({
         event_id: event.id,
         event_name: event.name,
         event_date: event.date,
@@ -6726,15 +6729,21 @@ const RunOfShowPage: React.FC = () => {
           ...(Object.keys(originalDurations).length > 0 && { original_durations: originalDurations }),
           ...autoRollSettingsPatch(autoRollArmedRef.current),
           voAlertsEnabled: voAlertsEnabledRef.current !== false,
-        }
+        },
+        version: scheduleVersionRef.current,
       }, {
         userId: user.id,
         userName: user.full_name || user.email || 'Unknown User',
         userRole: currentUserRole,
       });
-      console.log('✅ Schedule data backed up with settings');
-    } catch (error) {
-      console.error('❌ Error backing up schedule data:', error);
+      if (result) rememberSyncedSchedule(result);
+      console.log('✅ Schedule data flushed with settings');
+    } catch (error: any) {
+      if (error?.status === 409) {
+        console.warn('⚠️ Schedule flush blocked — server has a newer version (tab was stale)');
+        return;
+      }
+      console.error('❌ Error flushing schedule data:', error);
     }
   };
 
@@ -6761,7 +6770,7 @@ const RunOfShowPage: React.FC = () => {
     }
   };
 
-  // Manual sync function - save schedule data to database
+  // Manual sync — versioned flush only (never blind full-replace from a stale tab)
   const syncChanges = async () => {
     if (!event?.id || !user) {
       console.log('❌ Cannot sync - missing event ID or user');
@@ -6815,52 +6824,64 @@ const RunOfShowPage: React.FC = () => {
     }
 
     try {
-      console.log('🔄 Syncing schedule data to database...');
-      const dataToSave = {
-        event_id: event.id,
-        event_name: event.name,
-        event_date: event.date,
-        schedule_items: schedule,
-        custom_columns: customColumns,
-        settings: {
-          eventName: eventName,
-          masterStartTime: masterStartTime,
-          dayStartTimes: dayStartTimes,
-          numberOfDays: event?.numberOfDays,
-          show_mode: showMode,
-          track_was_durations: trackWasDurations,
-          show_completed_highlight: showCompletedHighlight,
-          ...(Object.keys(originalDurations).length > 0 && { original_durations: originalDurations }),
-          ...autoRollSettingsPatch(autoRollArmedRef.current),
-          voAlertsEnabled: voAlertsEnabledRef.current !== false,
-        }
-      };
-
-      const result = await DatabaseService.saveRunOfShowData(dataToSave, {
-        userId: user.id,
-        userName: user.full_name || user.email || 'Unknown User',
-        userRole: currentUserRole || 'VIEWER'
-      });
-
-      if (result) {
-        console.log('✅ Schedule data synced to database successfully');
-        
-        // Sync local changes to master change log
-        console.log('🔄 Syncing local changes to master change log...');
-        const syncResult = await changeLogService.syncChanges();
-        if (syncResult) {
-          console.log('✅ Local changes synced to master change log');
-        } else {
-          console.log('⚠️ Failed to sync some local changes to master change log');
-        }
-        
-        // Refresh master log using existing function
-        await loadMasterChangeLog();
-        console.log('🔄 Master change log refreshed after sync');
-      } else {
-        console.log('❌ Failed to sync schedule data to database');
+      console.log('🔄 Syncing via versioned save path...');
+      // Pull any remote changes first so we never push a behind-copy over newer work
+      try {
+        await loadChangesDynamically();
+      } catch (pullErr) {
+        console.warn('⚠️ Pre-sync pull failed (continuing with versioned flush):', pullErr);
       }
-    } catch (error) {
+
+      if (flushSaveToAPIRef.current) {
+        await flushSaveToAPIRef.current();
+      } else {
+        const result = await DatabaseService.saveRunOfShowData(
+          {
+            event_id: event.id,
+            event_name: event.name,
+            event_date: event.date,
+            schedule_items: scheduleRef.current || schedule,
+            custom_columns: customColumnsRef.current || customColumns,
+            settings: {
+              eventName: eventNameRef.current || eventName,
+              masterStartTime: masterStartTimeRef.current || masterStartTime,
+              dayStartTimes: dayStartTimesRef.current || dayStartTimes,
+              numberOfDays: event?.numberOfDays,
+              show_mode: showModeRef.current || showMode,
+              track_was_durations: trackWasDurationsRef.current,
+              show_completed_highlight: showCompletedHighlightRef.current,
+              ...(Object.keys(originalDurationsRef.current || {}).length > 0 && {
+                original_durations: originalDurationsRef.current,
+              }),
+              ...autoRollSettingsPatch(autoRollArmedRef.current),
+              voAlertsEnabled: voAlertsEnabledRef.current !== false,
+            },
+            version: scheduleVersionRef.current,
+          },
+          {
+            userId: user.id,
+            userName: user.full_name || user.email || 'Unknown User',
+            userRole: currentUserRole || 'VIEWER',
+          }
+        );
+        if (result) rememberSyncedSchedule(result);
+      }
+
+      console.log('🔄 Syncing local changes to master change log...');
+      const syncResult = await changeLogService.syncChanges();
+      if (syncResult) {
+        console.log('✅ Local changes synced to master change log');
+      } else {
+        console.log('⚠️ Failed to sync some local changes to master change log');
+      }
+
+      await loadMasterChangeLog();
+      console.log('🔄 Master change log refreshed after sync');
+    } catch (error: any) {
+      if (error?.status === 409) {
+        console.warn('⚠️ Sync blocked — server has a newer schedule version; loaded server copy instead of overwriting');
+        return;
+      }
       console.error('❌ Error syncing schedule data to database:', error);
     }
   };
@@ -9416,8 +9437,17 @@ const RunOfShowPage: React.FC = () => {
           event_date: event.date,
           schedule_items: scheduleWithDurationSeconds,
           custom_columns: customColumns,
-          settings: { eventName, masterStartTime, dayStartTimes, completedDays, numberOfDays: event?.numberOfDays, timezone: eventTimezone, lastSaved: new Date().toISOString(), show_mode: showMode, track_was_durations: trackWasDurations, show_completed_highlight: showCompletedHighlight, ...(Object.keys(originalDurations).length > 0 && { original_durations: originalDurations }), ...(Object.keys(lockedStartTimes).length > 0 && { locked_start_times: Object.fromEntries(Object.entries(lockedStartTimes).map(([k, v]) => [String(k), v])) }), ...autoRollSettingsPatch(autoRollArmedRef.current), voAlertsEnabled: voAlertsEnabledRef.current !== false }
-        }, { userId: user.id, userName: user.full_name || user.email || 'Unknown', userRole: currentUserRole || 'VIEWER' }).catch(err => console.error('Reset restore save failed:', err));
+          settings: { eventName, masterStartTime, dayStartTimes, completedDays, numberOfDays: event?.numberOfDays, timezone: eventTimezone, lastSaved: new Date().toISOString(), show_mode: showMode, track_was_durations: trackWasDurations, show_completed_highlight: showCompletedHighlight, ...(Object.keys(originalDurations).length > 0 && { original_durations: originalDurations }), ...(Object.keys(lockedStartTimes).length > 0 && { locked_start_times: Object.fromEntries(Object.entries(lockedStartTimes).map(([k, v]) => [String(k), v])) }), ...autoRollSettingsPatch(autoRollArmedRef.current), voAlertsEnabled: voAlertsEnabledRef.current !== false },
+          version: scheduleVersionRef.current,
+        }, { userId: user.id, userName: user.full_name || user.email || 'Unknown', userRole: currentUserRole || 'VIEWER' })
+          .then((result) => { if (result) rememberSyncedSchedule(result); })
+          .catch((err) => {
+            if (err?.status === 409 && err?.data?.current) {
+              rememberSyncedSchedule(err.data.current);
+              return;
+            }
+            console.error('Reset restore save failed:', err);
+          });
       }
     }
     
@@ -9589,7 +9619,7 @@ const RunOfShowPage: React.FC = () => {
       return;
     }
     try {
-      await DatabaseService.saveRunOfShowData(
+      const result = await DatabaseService.saveRunOfShowData(
         {
           event_id: event.id,
           event_name: eventName,
@@ -9613,6 +9643,7 @@ const RunOfShowPage: React.FC = () => {
             ...autoRollSettingsPatch(autoRollArmedRef.current),
             voAlertsEnabled: voAlertsEnabledRef.current !== false,
           },
+          version: scheduleVersionRef.current,
         },
         {
           userId: user?.id || 'unknown',
@@ -9620,7 +9651,13 @@ const RunOfShowPage: React.FC = () => {
           userRole: currentUserRole,
         }
       );
-    } catch (error) {
+      if (result) rememberSyncedSchedule(result);
+    } catch (error: any) {
+      if (error?.status === 409 && error?.data?.current) {
+        console.warn('⚠️ persistScheduleNow blocked — server newer; adopting server version');
+        rememberSyncedSchedule(error.data.current);
+        return;
+      }
       console.error('❌ Failed to persist schedule after section/star change:', error);
     }
   };
@@ -12973,7 +13010,7 @@ const RunOfShowPage: React.FC = () => {
       });
       
       // Save to API (preserve show_mode/track_was_durations so restore doesn't revert In-Show)
-      await DatabaseService.saveRunOfShowData({
+      const restoredSave = await DatabaseService.saveRunOfShowData({
         event_id: event.id,
         event_name: restoredData.eventData?.event_name || event?.name || 'Event',
         settings: {
@@ -12986,12 +13023,14 @@ const RunOfShowPage: React.FC = () => {
         },
         schedule_items: restoredData.scheduleData,
         custom_columns: restoredData.customColumnsData,
-        event_date: restoredData.eventData?.event_date || null
+        event_date: restoredData.eventData?.event_date || null,
+        version: scheduleVersionRef.current,
       }, {
         userId: user?.id || 'unknown',
         userName: user?.full_name || user?.email || 'Unknown User',
-        userRole: user?.role || 'VIEWER'
+        userRole: currentUserRole || 'VIEWER'
       });
+      if (restoredSave) rememberSyncedSchedule(restoredSave);
       
       // Trigger auto-save mechanism to ensure all users see the update
       console.log('💾 Triggering auto-save after backup restore...');
@@ -13075,12 +13114,21 @@ const RunOfShowPage: React.FC = () => {
       settings: { show_mode: showMode, track_was_durations: trackWasDurations, show_completed_highlight: showCompletedHighlight, numberOfDays: event?.numberOfDays, ...autoRollSettingsPatch(autoRollArmedRef.current), voAlertsEnabled: voAlertsEnabledRef.current !== false },
       schedule_items: scheduleToSave,
       custom_columns: customColsToSave,
-      event_date: event?.date ?? undefined
+      event_date: event?.date ?? undefined,
+      version: scheduleVersionRef.current,
     }, {
       userId: user?.id || 'unknown',
       userName: user?.full_name || user?.email || 'Unknown User',
       userRole: currentUserRole || 'VIEWER'
-    }).catch(err => console.error('Save after import failed:', err));
+    })
+      .then((result) => { if (result) rememberSyncedSchedule(result); })
+      .catch((err) => {
+        if (err?.status === 409 && err?.data?.current) {
+          rememberSyncedSchedule(err.data.current);
+          return;
+        }
+        console.error('Save after import failed:', err);
+      });
     handleUserEditing();
     const notesLine =
       popoutNotesError
@@ -13515,17 +13563,42 @@ const RunOfShowPage: React.FC = () => {
     return list;
   }, [backups, backupSearchTerm, backupDateFilter, backupSortOrder]);
 
-  // Page Visibility API - Pause syncing when tab is not active
+  // Page Visibility API — on return, pull server schedule so a stale tab cannot write over newer work
   useEffect(() => {
     const handleVisibilityChange = () => {
       const isVisible = !document.hidden;
       console.log(`🔄 Page visibility changed: ${isVisible ? 'visible' : 'hidden'}`);
       setIsPageVisible(isVisible);
+      if (isVisible && event?.id) {
+        // Soft reconcile: load remote if last_change_at moved while we were hidden
+        void (async () => {
+          try {
+            const changeInfo = await DatabaseService.checkForChanges(
+              event.id,
+              lastChangeAt ?? undefined
+            );
+            if (changeInfo?.hasChanges) {
+              console.log('👁️ Tab visible again — server ahead; loading latest schedule');
+              setHasChanges(true);
+              setChangeNotification({
+                show: true,
+                lastModifiedBy: changeInfo.lastModifiedBy,
+                lastModifiedByName: changeInfo.lastModifiedByName,
+              });
+              if (!isUserEditingRef.current) {
+                await loadChangesDynamically();
+              }
+            }
+          } catch (err) {
+            console.warn('⚠️ Visibility reconcile failed:', err);
+          }
+        })();
+      }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, []);
+  }, [event?.id, lastChangeAt, loadChangesDynamically]);
 
   // Save data to localStorage whenever it changes
   useEffect(() => {
@@ -20783,17 +20856,24 @@ const RunOfShowPage: React.FC = () => {
                                  ...(Object.keys(originalDurations).length > 0 && { original_durations: originalDurations }),
                                  ...autoRollSettingsPatch(autoRollArmedRef.current),
           voAlertsEnabled: voAlertsEnabledRef.current !== false,
-                               }
+                               },
+                               version: scheduleVersionRef.current,
                              };
                              
-                             await DatabaseService.saveRunOfShowData(runOfShowData, {
+                             const startCueSave = await DatabaseService.saveRunOfShowData(runOfShowData, {
                                userId: user?.id || 'unknown',
                                userName: user?.full_name || user?.email || 'Unknown User',
-                               userRole: user?.role || 'VIEWER'
+                               userRole: currentUserRole || 'VIEWER'
                              });
+                             if (startCueSave) rememberSyncedSchedule(startCueSave);
                              
                              console.log(`✅ START cue selection saved to schedule: item ${newStartCueId || 'none'}`);
-                           } catch (error) {
+                           } catch (error: any) {
+                             if (error?.status === 409 && error?.data?.current) {
+                               rememberSyncedSchedule(error.data.current);
+                               console.warn('⚠️ START cue save blocked — server newer; adopted server copy');
+                               return;
+                             }
                              console.error('❌ Failed to save START cue selection:', error);
                            }
                          }
