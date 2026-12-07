@@ -3281,8 +3281,17 @@ async function applySimpleWlSettings() {
       nicResult?.restartedNeeded || nicResult?.mode === 'manual'
         ? ' NDI NIC saved — Restart WebLinked when you Enable.'
         : '';
-    setWlSettingsNote(`Saved ${row.name} (card disabled — Enable to push outputs).${nicNote}`);
-    setDisplayNote(`${row.name} settings saved. Enable the card to start NDI/outputs.`);
+    const sdiOn = Boolean(settings?.outputs?.decklink);
+    setWlSettingsNote(
+      `Saved ${row.name} (card disabled — Enable to push ${
+        sdiOn ? 'SDI/NDI' : 'outputs'
+      }).${nicNote}`
+    );
+    setDisplayNote(
+      sdiOn
+        ? `${row.name} SDI settings saved, but the card is not Enabled — click Enable on the display card to start DeckLink output.`
+        : `${row.name} settings saved. Enable the card to start NDI/outputs.`
+    );
     renderDisplays();
     return;
   }
@@ -3333,7 +3342,12 @@ async function applySimpleWlSettings() {
   if (nicResult?.restartedNeeded) notes.push('Restart WebLinked for NIC');
   const warn = result.warning ? ` · ${result.warning}` : '';
   setWlSettingsNote((notes.length ? notes.join(' · ') : 'Saved.') + warn);
-  setDisplayNote(`${row.name} settings applied (this card’s source only).`);
+  const sdiNote = notes.find((n) => /^SDI live/i.test(String(n)));
+  setDisplayNote(
+    sdiNote
+      ? `${row.name}: ${sdiNote}`
+      : `${row.name} settings applied (this card’s source only).`
+  );
   renderDisplays();
   void refreshWebLinkedStatus();
   void refreshWlNdiNetworkSelect();

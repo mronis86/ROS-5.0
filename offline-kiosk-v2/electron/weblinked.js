@@ -1270,13 +1270,68 @@ async function applySimpleSettings(payload = {}) {
     }
   }
 
+  function normalizeKeying(value) {
+    const raw = String(value || '')
+      .trim()
+      .toLowerCase();
+    if (raw === 'external' || raw === 'internal') return raw;
+    // WebLinked reports fill-only as "off"; kiosk omits the option.
+    return '';
+  }
+
+  function outputBroken(out) {
+    if (!out) return true;
+    if (out.enabled === false) return true;
+    if (out.running === false) return true;
+    if (typeof out.error === 'string' && out.error.trim()) return true;
+    return false;
+  }
+
+  function outputStartError(out, kind) {
+    const err = typeof out?.error === 'string' ? out.error.trim() : '';
+    return err || `${kind} output failed to start on the card`;
+  }
+
+  async function forceUpdateOutput(have, addBody, kind) {
+    const updated = await postApi(
+      '/api/output/update',
+      {
+        name: have.name,
+        output: { ...addBody, kind },
+      },
+      apiOpts
+    );
+    if (!updated.ok) return updated;
+    await refreshOutputs();
+    const after = outputsOfKind(current, kind)[0];
+    if (outputBroken(after)) {
+      return { ok: false, error: outputStartError(after, kind) };
+    }
+    return { ok: true, after };
+  }
+
   async function syncKind(kind, enabled, addBody) {
     const existing = outputsOfKind(current, kind);
     if (enabled && existing.length === 0) {
       const added = await postApi('/api/output/add', addBody, apiOpts);
-      if (!added.ok) return added;
-      notes.push(`${kind} on`);
       await refreshOutputs();
+      // WebLinked can leave a disabled ghost after a failed start (API 409).
+      // Retry via update so the next Apply actually re-opens the card.
+      if (!added.ok) {
+        const ghost = outputsOfKind(current, kind)[0];
+        if (ghost) {
+          const retried = await forceUpdateOutput(ghost, addBody, kind);
+          if (!retried.ok) return retried;
+          notes.push(`${kind} on (retry)`);
+          return { ok: true };
+        }
+        return added;
+      }
+      const after = outputsOfKind(current, kind)[0];
+      if (outputBroken(after)) {
+        return { ok: false, error: outputStartError(after, kind) };
+      }
+      notes.push(`${kind} on`);
       return { ok: true };
     }
     if (enabled && existing.length > 0) {
@@ -1295,30 +1350,24 @@ async function applySimpleSettings(payload = {}) {
         wantDevice != null &&
         Number.isFinite(Number(wantDevice)) &&
         Number(haveDevice) !== Number(wantDevice);
-      const wantKeying = addBody?.options?.keying ?? '';
-      const haveKeying = have.options?.keying ?? have.keying ?? '';
-      const keyingChanged =
-        kind === 'decklink' && String(wantKeying || '') !== String(haveKeying || '');
-      if (nameChanged || displayChanged || deviceChanged || keyingChanged) {
-        const updated = await postApi(
-          '/api/output/update',
-          {
-            name: have.name,
-            output: { ...addBody, kind },
-          },
-          apiOpts
-        );
+      const wantKeying = normalizeKeying(addBody?.options?.keying);
+      const haveKeying = normalizeKeying(have.options?.keying ?? have.keying);
+      const keyingChanged = kind === 'decklink' && wantKeying !== haveKeying;
+      const broken = outputBroken(have);
+      if (nameChanged || displayChanged || deviceChanged || keyingChanged || broken) {
+        const updated = await forceUpdateOutput(have, addBody, kind);
         if (!updated.ok) return updated;
         notes.push(
-          deviceChanged
-            ? `${kind} → device ${wantDevice}`
-            : keyingChanged
-              ? `${kind} → keying ${wantKeying || 'fill'}`
-              : displayChanged
-                ? `${kind} → display ${wantDisp}`
-                : `${kind} → ${addBody.name}`
+          broken && !(nameChanged || displayChanged || deviceChanged || keyingChanged)
+            ? `${kind} restarted`
+            : deviceChanged
+              ? `${kind} → device ${wantDevice}`
+              : keyingChanged
+                ? `${kind} → keying ${wantKeying || 'fill'}`
+                : displayChanged
+                  ? `${kind} → display ${wantDisp}`
+                  : `${kind} → ${addBody.name}`
         );
-        await refreshOutputs();
         return { ok: true };
       }
     }
@@ -1377,6 +1426,19 @@ async function applySimpleSettings(payload = {}) {
       keyingRaw === 'external' || keyingRaw === 'internal' ? keyingRaw : '';
     const deckOptions = {};
     if (keying) deckOptions.keying = keying;
+    if (want.decklink) {
+      const devices = Array.isArray(snap.decklinkDevices) ? snap.decklinkDevices : [];
+      const picked = devices.find((d) => Number(d.index) === deckIndex);
+      if (picked && picked.has_output === false) {
+        return {
+          ok: false,
+          notes,
+          error:
+            picked.note ||
+            `DeckLink index ${deckIndex} is not in Playback/Output (Desktop Video profile). Pick a row marked Output, or change the card profile and Refresh list.`,
+        };
+      }
+    }
     const r = await syncKind('decklink', want.decklink, {
       kind: 'decklink',
       name: 'DeckLink',
@@ -1384,6 +1446,20 @@ async function applySimpleSettings(payload = {}) {
       options: deckOptions,
     });
     if (!r.ok) return { ...r, notes };
+    if (want.decklink) {
+      await refreshOutputs();
+      const deck = outputsOfKind(current, 'decklink')[0];
+      if (outputBroken(deck)) {
+        return { ok: false, notes, error: outputStartError(deck, 'decklink') };
+      }
+      if (deck?.running) {
+        notes.push(
+          `SDI live · device ${deck.device_index ?? deckIndex}${
+            deck.device ? ` (${deck.device})` : ''
+          }`
+        );
+      }
+    }
   }
 
   if (typeof want.aja === 'boolean') {
