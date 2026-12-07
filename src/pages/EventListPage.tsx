@@ -1112,7 +1112,16 @@ const EventListPage: React.FC = () => {
           </p>
         ) : null}
         <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-        {canAccessAdmin(user) || canAccessAccessManager(user) || canAccessProductionDashboard(user) || canAccessSpeakerManager(user) ? (
+        {canAccessSpeakerManager(user) ? (
+          <button
+            type="button"
+            onClick={() => navigate('/speakers')}
+            className="rounded-lg border border-violet-600/60 bg-violet-950/40 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-900/50"
+          >
+            Speaker Manager
+          </button>
+        ) : null}
+        {canAccessAdmin(user) || canAccessAccessManager(user) || canAccessProductionDashboard(user) ? (
           <>
             {canAccessAdmin(user) ? (
               <button
@@ -1130,15 +1139,6 @@ const EventListPage: React.FC = () => {
                 className="rounded-lg border border-amber-600/60 bg-amber-950/40 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/50"
               >
                 Manage Access
-              </button>
-            ) : null}
-            {canAccessSpeakerManager(user) ? (
-              <button
-                type="button"
-                onClick={() => navigate('/speakers')}
-                className="rounded-lg border border-violet-600/60 bg-violet-950/40 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-900/50"
-              >
-                Speaker Manager
               </button>
             ) : null}
             {canAccessProductionDashboard(user) ? (

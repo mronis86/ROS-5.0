@@ -92,7 +92,9 @@ export function loadRosVisibleColumns(): RosVisibleColumns {
     const raw = localStorage.getItem(ROS_VISIBLE_COLUMNS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_ROS_VISIBLE_COLUMNS };
     const parsed = JSON.parse(raw) as Partial<RosVisibleColumns>;
-    return { ...DEFAULT_ROS_VISIBLE_COLUMNS, ...parsed };
+    // Legacy "Participants" column is retired — Speakers replaced it. Never re-show
+    // from old localStorage / synced Filter View prefs.
+    return { ...DEFAULT_ROS_VISIBLE_COLUMNS, ...parsed, participants: false };
   } catch {
     return { ...DEFAULT_ROS_VISIBLE_COLUMNS };
   }
@@ -100,7 +102,10 @@ export function loadRosVisibleColumns(): RosVisibleColumns {
 
 export function saveRosVisibleColumns(cols: RosVisibleColumns): void {
   try {
-    localStorage.setItem(ROS_VISIBLE_COLUMNS_STORAGE_KEY, JSON.stringify(cols));
+    localStorage.setItem(
+      ROS_VISIBLE_COLUMNS_STORAGE_KEY,
+      JSON.stringify({ ...cols, participants: false })
+    );
   } catch {
     /* ignore */
   }

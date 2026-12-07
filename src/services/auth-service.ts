@@ -65,11 +65,9 @@ export function canSplitEventDays(user: User | null | undefined): boolean {
   return canAccessAccessManager(user);
 }
 
-/** Global Speaker Manager page: Admins and Producers only. */
+/** Global Speaker Manager + directory CRUD: any signed-in approved user. */
 export function canAccessSpeakerManager(user: User | null | undefined): boolean {
-  if (!user) return false;
-  if (user.is_admin) return true;
-  return user.is_producer === true;
+  return !!user;
 }
 
 /** Pre-Flight / Show Checklist: Admins and BTS Crew only. */

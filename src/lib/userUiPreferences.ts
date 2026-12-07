@@ -133,7 +133,11 @@ export function readLocalRosUiPreferences(
 
 export function applyRosUiPreferencesToLocal(prefs: RosUiPreferences): void {
   if (prefs.visibleColumns) {
-    saveRosVisibleColumns({ ...DEFAULT_ROS_VISIBLE_COLUMNS, ...prefs.visibleColumns });
+    saveRosVisibleColumns({
+      ...DEFAULT_ROS_VISIBLE_COLUMNS,
+      ...prefs.visibleColumns,
+      participants: false,
+    });
   }
   if (prefs.visibleCustomByName) {
     saveRosVisibleCustomByName(prefs.visibleCustomByName);

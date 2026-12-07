@@ -3600,7 +3600,11 @@ const RunOfShowPage: React.FC = () => {
           saveFilterViewAccountSync(true);
           applyRosUiPreferencesToLocal(prefs);
           if (prefs.visibleColumns) {
-            setVisibleColumns({ ...DEFAULT_ROS_VISIBLE_COLUMNS, ...prefs.visibleColumns });
+            setVisibleColumns({
+              ...DEFAULT_ROS_VISIBLE_COLUMNS,
+              ...prefs.visibleColumns,
+              participants: false,
+            });
           }
           if (typeof prefs.stickyStartColumn === 'boolean') {
             setStickyStartColumn(prefs.stickyStartColumn);

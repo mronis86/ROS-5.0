@@ -2387,10 +2387,11 @@ const ReportsPage: React.FC = () => {
             table { 
               width: 100%; 
               border-collapse: collapse; 
-              margin-top: 20px; 
+              margin-top: 20px;
+              border: 1.5px solid #111;
             }
             th, td { 
-              border: 1px solid #ddd; 
+              border: 1px solid #333; 
               padding: 8px; 
               text-align: left; 
               font-size: 12px;
@@ -2431,6 +2432,12 @@ const ReportsPage: React.FC = () => {
               @page { 
                 size: A4 ${orientation}; 
                 margin: 0.2in; 
+              }
+              table {
+                border: 1.5px solid #000 !important;
+              }
+              th, td {
+                border: 1px solid #000 !important;
               }
               tr { 
                 -webkit-print-color-adjust: exact !important;
