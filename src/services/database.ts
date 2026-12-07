@@ -375,6 +375,20 @@ export class DatabaseService {
     userInfo?: { userId: string; userName: string; userRole: string }
   ): Promise<RunOfShowData | null> {
     try {
+      const role = String(userInfo?.userRole || '').trim().toUpperCase();
+      // Explicit VIEWER session must never POST a full schedule overwrite.
+      if (role === 'VIEWER') {
+        console.warn(
+          '🛑 Blocked saveRunOfShowData — VIEWER cannot write schedule',
+          {
+            eventId: data.event_id,
+            user: userInfo?.userName,
+            role: userInfo?.userRole,
+          }
+        );
+        return null;
+      }
+
       console.log('🔄 Saving run of show data to Neon:', {
         eventId: data.event_id,
         scheduleItemsCount: data.schedule_items?.length || 0,

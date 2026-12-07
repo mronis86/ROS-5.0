@@ -6898,6 +6898,20 @@ app.post('/api/run-of-show-data', async (req, res) => {
       });
     }
 
+    // VIEWER must never overwrite schedule_items (Sync / autosave mis-fires).
+    // Role is the ROS session role from the client; UI already treats VIEWER as read-only.
+    const sessionRole = String(last_modified_by_role || '').trim().toUpperCase();
+    if (sessionRole === 'VIEWER') {
+      console.warn(
+        `🛑 Blocked VIEWER schedule save for event ${event_id} by ${last_modified_by_name || last_modified_by || 'unknown'}`
+      );
+      return res.status(403).json({
+        error: 'viewer_write_forbidden',
+        message:
+          'VIEWER cannot save the run of show. Switch role to EDITOR or OPERATOR, or reload — a stale Viewer Sync was blocked.',
+      });
+    }
+
     // Preserve show_mode and track_was_durations from DB when not in payload
     // (schedule saves don't include them, which was overwriting In-Show state)
     let settingsToSave = incomingSettings || {};

@@ -6700,6 +6700,10 @@ const RunOfShowPage: React.FC = () => {
   // Backup schedule data to prevent data loss
   const backupScheduleData = async () => {
     if (!event?.id || !user?.id) return;
+    if (currentUserRole === 'VIEWER') {
+      console.warn('🛑 Skipping schedule backup write — VIEWER cannot overwrite run of show');
+      return;
+    }
     
     try {
       console.log('🔄 Backing up schedule data...');
@@ -6723,6 +6727,10 @@ const RunOfShowPage: React.FC = () => {
           ...autoRollSettingsPatch(autoRollArmedRef.current),
           voAlertsEnabled: voAlertsEnabledRef.current !== false,
         }
+      }, {
+        userId: user.id,
+        userName: user.full_name || user.email || 'Unknown User',
+        userRole: currentUserRole,
       });
       console.log('✅ Schedule data backed up with settings');
     } catch (error) {
@@ -6757,6 +6765,11 @@ const RunOfShowPage: React.FC = () => {
   const syncChanges = async () => {
     if (!event?.id || !user) {
       console.log('❌ Cannot sync - missing event ID or user');
+      return;
+    }
+
+    if (currentUserRole === 'VIEWER') {
+      console.warn('🛑 Skipping syncChanges — VIEWER cannot overwrite run of show');
       return;
     }
 
@@ -9571,6 +9584,10 @@ const RunOfShowPage: React.FC = () => {
 
   const persistScheduleNow = async (updatedSchedule: ScheduleItem[]) => {
     if (!event?.id) return;
+    if (currentUserRole === 'VIEWER') {
+      console.warn('🛑 Skipping persistScheduleNow — VIEWER cannot overwrite run of show');
+      return;
+    }
     try {
       await DatabaseService.saveRunOfShowData(
         {
@@ -9600,7 +9617,7 @@ const RunOfShowPage: React.FC = () => {
         {
           userId: user?.id || 'unknown',
           userName: user?.full_name || user?.email || 'Unknown User',
-          userRole: user?.role || currentUserRole || 'VIEWER',
+          userRole: currentUserRole,
         }
       );
     } catch (error) {
@@ -10532,6 +10549,10 @@ const RunOfShowPage: React.FC = () => {
   // Immediate save (also used to flush before tab hide). Debounced wrapper below.
   const performSaveToAPI = React.useCallback(async () => {
     if (!event?.id) return;
+    if (currentUserRoleRef.current === 'VIEWER') {
+      console.warn('🛑 Skipping performSaveToAPI — VIEWER cannot overwrite run of show');
+      return;
+    }
 
     try {
       const scheduleNow = scheduleRef.current;
@@ -17376,6 +17397,10 @@ const RunOfShowPage: React.FC = () => {
                   <div className="flex gap-2">
                     <button
                       onClick={async () => {
+                        if (currentUserRole === 'VIEWER') {
+                          alert('Viewers cannot sync/overwrite the run of show. Change role to EDITOR or OPERATOR.');
+                          return;
+                        }
                         console.log('🔄 Sync button clicked - starting sync...');
                         await syncChanges();
                         // Force refresh of local change log display
@@ -17384,8 +17409,17 @@ const RunOfShowPage: React.FC = () => {
                         setChangeLog(localChanges);
                         console.log('🔄 Local change log refreshed after sync');
                       }}
-                      className="px-3 py-1 bg-green-600 hover:bg-green-500 text-white text-sm rounded transition-colors"
-                      title="Sync changes to Supabase"
+                      disabled={currentUserRole === 'VIEWER'}
+                      className={`px-3 py-1 text-white text-sm rounded transition-colors ${
+                        currentUserRole === 'VIEWER'
+                          ? 'bg-gray-500 cursor-not-allowed'
+                          : 'bg-green-600 hover:bg-green-500'
+                      }`}
+                      title={
+                        currentUserRole === 'VIEWER'
+                          ? 'Viewers cannot overwrite the run of show'
+                          : 'Sync changes to database'
+                      }
                     >
                       🔄 Sync
                     </button>
