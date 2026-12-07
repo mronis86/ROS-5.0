@@ -168,7 +168,18 @@ function ensureOfflineShow(nodeExe) {
   // UI build deps are not needed at runtime — drop before packaging (~80MB).
   if (fs.existsSync(uiNodeModules)) {
     log('Removing engines/offline-show/ui/node_modules (build-only)...');
-    fs.rmSync(uiNodeModules, { recursive: true, force: true });
+    try {
+      fs.rmSync(uiNodeModules, { recursive: true, force: true });
+    } catch (err) {
+      // Windows/OneDrive often locks esbuild.exe mid-zip — fall back to cmd rmdir.
+      try {
+        execSync(`cmd /c rmdir /s /q "${uiNodeModules}"`, { stdio: 'ignore' });
+      } catch {
+        log(
+          `Warning: could not remove ui/node_modules (${err.message || err}) — packaging may be larger`
+        );
+      }
+    }
   }
   // Prove better-sqlite3 loads on this Node
   execSync(`"${nodeExe}" -e "require('better-sqlite3'); console.log('better-sqlite3 OK')"`, {
