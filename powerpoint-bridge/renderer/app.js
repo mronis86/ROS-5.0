@@ -491,12 +491,17 @@ function fillEvents(events, selectedId) {
     visible.unshift(selected);
   }
 
-  els.eventSelect.innerHTML = `<option value="">Select an event (${eventFilter}, ${visible.length})</option>`;
+  const total = loadedEvents.length;
+  els.eventSelect.innerHTML = `<option value="">Select an event (${eventFilter}, ${visible.length}${
+    total && visible.length !== total ? ` of ${total}` : ''
+  })</option>`;
   for (const ev of visible) {
     const opt = document.createElement('option');
     opt.value = ev.id;
     const date = formatEventDate(ev);
-    opt.textContent = `${ev.name || ev.title || 'Untitled'}${date ? ` — ${date}` : ''}`;
+    const days = eventNumberOfDays(ev);
+    const dayNote = days > 1 ? ` · ${days}d` : '';
+    opt.textContent = `${ev.name || ev.title || 'Untitled'}${date ? ` — ${date}` : ''}${dayNote}`;
     if (keepId && String(ev.id) === String(keepId)) opt.selected = true;
     els.eventSelect.appendChild(opt);
   }
@@ -694,7 +699,13 @@ document.getElementById('btn-load-events').onclick = async () => {
     const events = await api.listEvents(formConfig());
     fillEvents(events, formConfig().eventId);
     const visible = filterAndSortEvents(loadedEvents, eventFilter, els.eventSearch?.value).length;
-    els.apiMsg.textContent = `${events.length} event(s) · ${visible} ${eventFilter}`;
+    let msg = `${events.length} event(s) · ${visible} ${eventFilter}`;
+    if (events.length > 0 && visible === 0 && eventFilter === 'upcoming') {
+      msg += ' — none match Upcoming (try All / Past; multi-day shows need correct day count)';
+    } else if (events.length > 0 && visible === 0 && eventFilter === 'past') {
+      msg += ' — none match Past (try Upcoming / All)';
+    }
+    els.apiMsg.textContent = msg;
   } catch (err) {
     els.apiMsg.textContent = err.message || String(err);
   }

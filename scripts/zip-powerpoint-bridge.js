@@ -64,7 +64,7 @@ if not exist "%~dp0resources\\app.asar" (
 start "" "%~dp0${exeName}"
 endlocal
 `;
-  const readme = `ROS PowerPoint Bridge V2 (0.2.6)
+  const readme = `ROS PowerPoint Bridge V2 (0.2.9)
 
 Focus: Presenter view (+ audience), audience slide show only, or PowerPoint app.
 Optional Force Enable Editing for Protected View.

@@ -3474,6 +3474,20 @@ app.post('/api/parse-agenda-from-text', async (req, res) => {
 // No custom authentication endpoints needed
 
 // Calendar Events endpoints – ensure schedule_data is always an object for consumers
+/** Calendar DATE / ISO → YYYY-MM-DD (calendar day, no US timezone day-shift). */
+function calendarDateOnly(value) {
+  if (value == null || value === '') return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getUTCFullYear();
+    const m = String(value.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(value.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const raw = String(value).trim();
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : raw.slice(0, 10);
+}
+
 function normalizeCalendarEvent(row) {
   if (!row) return row;
   const sd = row.schedule_data;
@@ -3488,6 +3502,9 @@ function normalizeCalendarEvent(row) {
   }
   const days = Number(row.schedule_data?.numberOfDays ?? row.schedule_data?.number_of_days ?? row.numberOfDays);
   row.numberOfDays = Math.max(1, Math.floor(Number.isFinite(days) ? days : 1));
+  // Always expose a stable calendar-day string for Bridge / Event List filters.
+  const dateOnly = calendarDateOnly(row.date);
+  if (dateOnly) row.date = dateOnly;
   return row;
 }
 
@@ -3612,6 +3629,55 @@ app.get('/api/calendar-events', async (req, res) => {
       (result.rows || []).map(normalizeCalendarEvent),
       req.auth
     );
+
+    // Prefer ROS settings.numberOfDays when calendar schedule_data is stale/missing —
+    // otherwise PPT Bridge marks multi-day "today" shows as Past after day 1.
+    try {
+      const rosResult = await pool.query(
+        `SELECT event_id, settings FROM run_of_show_data`
+      );
+      const daysByEventId = new Map();
+      for (const ros of rosResult.rows || []) {
+        const settings =
+          typeof ros.settings === 'string'
+            ? (() => {
+                try {
+                  return JSON.parse(ros.settings);
+                } catch {
+                  return {};
+                }
+              })()
+            : ros.settings && typeof ros.settings === 'object'
+              ? ros.settings
+              : {};
+        const n = Number(settings.numberOfDays ?? settings.number_of_days);
+        if (Number.isFinite(n) && n >= 1) {
+          daysByEventId.set(String(ros.event_id), Math.floor(n));
+        }
+      }
+      for (const row of rows) {
+        const candidates = [
+          String(row.id),
+          row.schedule_data?.eventId ? String(row.schedule_data.eventId) : '',
+        ].filter(Boolean);
+        let rosDays = null;
+        for (const id of candidates) {
+          if (daysByEventId.has(id)) {
+            rosDays = daysByEventId.get(id);
+            break;
+          }
+        }
+        if (rosDays != null && rosDays > (row.numberOfDays || 1)) {
+          row.numberOfDays = rosDays;
+          if (!row.schedule_data || typeof row.schedule_data !== 'object') {
+            row.schedule_data = {};
+          }
+          row.schedule_data.numberOfDays = rosDays;
+        }
+      }
+    } catch (rosErr) {
+      console.warn('⚠️ Could not attach ROS numberOfDays to calendar list:', rosErr.message || rosErr);
+    }
 
     try {
       await ensureExtendedEventDataSchema(pool);
