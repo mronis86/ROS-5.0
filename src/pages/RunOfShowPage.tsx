@@ -8751,8 +8751,7 @@ const RunOfShowPage: React.FC = () => {
       }
     });
     
-    // Clear local running intervals for replace — do NOT mark completed on LOAD/JUMP.
-    // Only explicit Stop (toggleTimer / Companion Stop) completes a cue + indented kids.
+    // Clear local running intervals for replace.
     Object.keys(activeTimers).forEach((timerId) => {
       if (activeTimers[parseInt(timerId)]) {
         clearInterval(activeTimerIntervals[parseInt(timerId)]);
@@ -8760,10 +8759,44 @@ const RunOfShowPage: React.FC = () => {
     });
     setActiveTimers({});
 
-    // stop-all broadcasts WS "stopped" — suppress completed marks for that replace.
+    // Load of another cue stops a RUNNING prior timer and completes that row (+ indented kids).
+    // Merely LOADED cues are not completed. Do this before stop-all arms the load-replace guard.
+    const hybridPrior = hybridTimerData?.activeTimer;
+    const priorRunningIds = new Set<number>(
+      runningTimerData
+        .map((t) => Number(t.timerId))
+        .filter((id) => Number.isFinite(id) && id !== Number(itemId))
+    );
+    if (
+      hybridPrior?.is_running === true &&
+      hybridPrior?.item_id != null &&
+      Number(hybridPrior.item_id) !== Number(itemId)
+    ) {
+      priorRunningIds.add(Number(hybridPrior.item_id));
+    }
+    for (const priorId of priorRunningIds) {
+      const completedIds = idsForStoppedCueGroup(priorId);
+      applyCompletedLocally(completedIds);
+      try {
+        console.log('🟣 LOAD: stop+complete prior running cue before replace:', priorId, completedIds);
+        const stopOk = await DatabaseService.stopTimer(
+          event.id,
+          priorId,
+          user.id,
+          user.full_name || user.email || 'Unknown User',
+          currentUserRole || 'VIEWER'
+        );
+        if (!stopOk) persistCompletedCuesFallback(completedIds);
+      } catch (err) {
+        console.warn('⚠️ LOAD: stop+complete prior running cue failed:', priorId, err);
+        persistCompletedCuesFallback(completedIds);
+      }
+    }
+
+    // stop-all broadcasts WS "stopped" — suppress extra completed marks for the replace clear.
     suppressCompleteFromTimerStopRef.current = true;
     try {
-      console.log('🔄 Stopping all timers in API for event (LOAD replace, no complete):', event.id, 'user:', user.id);
+      console.log('🔄 Stopping all timers in API for event (LOAD replace clear):', event.id, 'user:', user.id);
       const stopResult = await DatabaseService.stopAllTimersForEvent(
         event.id,
         user.id,
@@ -8843,8 +8876,7 @@ const RunOfShowPage: React.FC = () => {
       }
     }
     
-    // Do NOT auto-complete prior cues on LOAD/JUMP — only explicit Stop marks completed.
-    // Jump-back undim for this cue (+ kids) is handled below by clearing completed/stopped.
+    // Prior RUNNING cue was completed above. Newly loaded cue (+ kids) is undimmed below.
     
     // Clear completed status for this CUE and its indented items
     setCompletedCues(prev => {

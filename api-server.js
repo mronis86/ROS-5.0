@@ -11114,21 +11114,19 @@ app.post('/api/cues/load', async (req, res) => {
     const { event_id, item_id, user_id, duration_seconds, row_is, cue_is, timer_id, preserve_running } = req.body;
     
     console.log(`🎯 OSC: Loading cue - Event: ${event_id}, Item: ${item_id}, Cue: ${cue_is}`);
-    // LOAD must never grey rows above — arm guard before WS broadcast.
-    armLoadReplaceGuard(event_id, {
-      ms: 6000,
-      reason: 'cues_load',
-      loadedItemId: item_id != null ? Number(item_id) : null,
-    });
     clearAllResolumeState(event_id);
     const resolvedDuration = await resolveCueDurationSeconds(event_id, item_id, duration_seconds);
 
+    // Read current timer before replace: complete a different RUNNING cue (+ indented kids).
+    // Companion/OSC Load should grey the prior row the same way explicit Stop does.
+    const existingBeforeLoad = await pool.query(
+      'SELECT * FROM active_timers WHERE event_id = $1 LIMIT 1',
+      [event_id]
+    );
+    const priorRow = existingBeforeLoad.rows[0];
+
     if (preserve_running) {
-      const existing = await pool.query(
-        'SELECT * FROM active_timers WHERE event_id = $1 LIMIT 1',
-        [event_id]
-      );
-      const row = existing.rows[0];
+      const row = priorRow;
       if (
         row &&
         String(row.item_id) === String(item_id) &&
@@ -11147,6 +11145,47 @@ app.post('/api/cues/load', async (req, res) => {
         });
       }
     }
+
+    if (
+      priorRow &&
+      priorRow.is_running === true &&
+      item_id != null &&
+      String(priorRow.item_id) !== String(item_id)
+    ) {
+      try {
+        const groupIds = await idsForStoppedCueGroupServer(event_id, priorRow.item_id);
+        for (const cueItemId of groupIds) {
+          const completedRow = await upsertCompletedCueRow(
+            event_id,
+            cueItemId,
+            user_id || priorRow.user_id || 'system',
+            {
+              cue_id: '',
+              user_name: priorRow.user_name || null,
+              user_role: priorRow.user_role || null,
+            }
+          );
+          if (completedRow) {
+            broadcastUpdate(event_id, 'completedCuesUpdated', completedRow);
+          }
+        }
+        console.log(
+          `🟣 cues/load: completed prior running cue ${priorRow.item_id} (+kids) before load ${item_id}`
+        );
+      } catch (priorErr) {
+        console.warn(
+          '⚠️ cues/load: prior running complete failed:',
+          priorErr.message || priorErr
+        );
+      }
+    }
+
+    // After completing the prior running cue, arm guard so load replace does not grey extras.
+    armLoadReplaceGuard(event_id, {
+      ms: 6000,
+      reason: 'cues_load',
+      loadedItemId: item_id != null ? Number(item_id) : null,
+    });
     
     // ONLY write to active_timers table (like Supabase RPC did)
     // Match the EXACT same fields as React app's /api/active-timers endpoint

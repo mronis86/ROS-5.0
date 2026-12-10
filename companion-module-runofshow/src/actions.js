@@ -27,23 +27,24 @@ module.exports = function (self) {
 					return
 				}
 				try {
-					// Stop current timer first (same as Electron app / Run of Show) – ensures elapsed/overtime is saved
+					// Stop current RUNNING timer first so it greys as completed (same as web Load).
+					// /api/cues/load also completes a prior running cue as a backup.
 					await self.fetchActiveTimer(eventId)
-					if (self.activeTimer?.item_id != null) {
+					if (self.activeTimer?.item_id != null && self.activeTimer?.is_running === true) {
 						try {
 							await self.apiPost('/api/timers/stop', {
 								event_id: eventId,
 								item_id: parseInt(self.activeTimer.item_id),
 							})
-							self.log('info', 'Stopped current timer before load')
+							self.log('info', 'Stopped+completed current running timer before load')
 						} catch (stopErr) {
 							self.log('warn', `Stop before load: ${stopErr.message}`)
 						}
-						try {
-							await self.apiPut('/api/sub-cue-timers/stop', { event_id: eventId })
-						} catch (subErr) {
-							self.log('warn', `Stop sub-timers before load: ${subErr.message}`)
-						}
+					}
+					try {
+						await self.apiPut('/api/sub-cue-timers/stop', { event_id: eventId })
+					} catch (subErr) {
+						self.log('warn', `Stop sub-timers before load: ${subErr.message}`)
 					}
 					if (self.fetchRunOfShow) {
 						await self.fetchRunOfShow(eventId, self.config?.day || 1)

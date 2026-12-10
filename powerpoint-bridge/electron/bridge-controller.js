@@ -1,5 +1,10 @@
 const ppt = require('./ppt-com');
-const { uploadStills, reportLive, reportPlaybackLive } = require('./railway-client');
+const {
+  uploadStills,
+  reportLive,
+  reportPlaybackLive,
+  fetchPlaybackStatus,
+} = require('./railway-client');
 
 class BridgeController {
   constructor({ onStatus } = {}) {
@@ -9,6 +14,7 @@ class BridgeController {
     this.timer = null;
     this.lastSlideId = null;
     this.lastSlideCount = null;
+    this.lastCommandId = null;
     this.status = this.blankStatus('Stopped');
   }
 
@@ -41,8 +47,65 @@ class BridgeController {
     }
     this.running = true;
     this.lastSlideId = null;
+    this.lastCommandId = null;
     this.emit({ message: 'Starting…', error: '' });
     this.tick();
+  }
+
+  /** Run next/prev/goto queued from the PowerPoint Show with Timers web page. */
+  async drainNavCommands() {
+    if (!this.config?.eventId) return;
+    let playback;
+    try {
+      playback = await fetchPlaybackStatus(
+        this.config.apiBaseUrl,
+        this.config.apiToken,
+        this.config.eventId
+      );
+    } catch {
+      return;
+    }
+    const queued = playback?.session?.queuedCommand || null;
+    if (!queued?.id || String(queued.id) === String(this.lastCommandId || '')) return;
+    const action = String(queued.action || '').toLowerCase();
+    if (action !== 'next' && action !== 'prev' && action !== 'goto') return;
+
+    let result = null;
+    try {
+      if (action === 'next') result = await ppt.nextSlide();
+      else if (action === 'prev') result = await ppt.prevSlide();
+      else result = await ppt.gotoSlide(queued.slideIndex);
+    } catch (err) {
+      result = { ok: false, error: err?.message || String(err) };
+    }
+
+    this.lastCommandId = queued.id;
+    if (!result || result.ok === false) {
+      this.emit({
+        error: result?.error || `Web ${action} failed`,
+        lastAction: `Web ${action} failed`,
+      });
+    } else {
+      this.emit({
+        lastAction: `Web ${action}${action === 'goto' && queued.slideIndex ? ` → ${queued.slideIndex}` : ''}`,
+        error: '',
+        slideshowActive:
+          result.slideshowActive != null ? !!result.slideshowActive : this.status.slideshowActive,
+        currentIndex:
+          result.slideIndex != null ? Number(result.slideIndex) : this.status.currentIndex,
+        slideCount: result.slideCount != null ? Number(result.slideCount) : this.status.slideCount,
+        deckName: result.deckName || this.status.deckName,
+      });
+    }
+
+    try {
+      await reportPlaybackLive(this.config.apiBaseUrl, this.config.apiToken, this.config.eventId, {
+        helperMode: 'follow',
+        lastCommandId: queued.id,
+      });
+    } catch {
+      /* queue may retry next tick */
+    }
   }
 
   stop() {
@@ -63,12 +126,14 @@ class BridgeController {
   async tick() {
     if (!this.running) return;
     try {
+      await this.drainNavCommands();
       const live = await ppt.getLive();
       // Always keep a Railway heartbeat while Show with Timers is running, even if
       // PowerPoint is closed — otherwise the kiosk looks "offline" after ~25s.
       try {
         await reportPlaybackLive(this.config.apiBaseUrl, this.config.apiToken, this.config.eventId, {
           helperMode: 'follow',
+          lastCommandId: this.lastCommandId,
         });
       } catch {
         /* Launcher page can still show this bridge is in the other mode */

@@ -193,6 +193,8 @@ const PowerPointPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const [gotoValue, setGotoValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<PptSession | null>(null);
   const [slides, setSlides] = useState<PptSlide[]>([]);
@@ -375,6 +377,49 @@ const PowerPointPage: React.FC = () => {
     }
   }, [applyPayload, clearing, eventId, loadDeck]);
 
+  const sendNavCommand = useCallback(
+    async (action: 'prev' | 'next' | 'goto', slideIndex?: number) => {
+      if (!eventId || sending) return;
+      if (action === 'goto' && (!Number.isFinite(slideIndex) || Number(slideIndex) < 1)) return;
+      setSending(action);
+      setError(null);
+      try {
+        const res = await fetch(
+          `${getApiBaseUrl()}/api/powerpoint/${encodeURIComponent(eventId)}/playback/command`,
+          {
+            method: 'POST',
+            headers: apiJsonHeaders(),
+            body: JSON.stringify({
+              action,
+              slideIndex: action === 'goto' ? Number(slideIndex) : undefined,
+            }),
+          }
+        );
+        if (!res.ok) throw new Error(`Command failed (${res.status})`);
+        setSession((prev) => {
+          if (!prev) return prev;
+          const count = prev.slideCount || slides.length || 0;
+          const current = prev.currentIndex || 1;
+          const nextIndex =
+            action === 'goto'
+              ? Number(slideIndex)
+              : action === 'next'
+                ? current + 1
+                : current - 1;
+          return {
+            ...prev,
+            currentIndex: count > 0 ? Math.min(count, Math.max(1, nextIndex)) : nextIndex,
+          };
+        });
+      } catch (e: any) {
+        setError(e?.message || `Failed to ${action}`);
+      } finally {
+        setSending(null);
+      }
+    },
+    [eventId, sending, slides.length]
+  );
+
   const liveSlide = useMemo(
     () => slides.find((s) => s.pptSlideId === session?.currentSlideId) || null,
     [session?.currentSlideId, slides]
@@ -443,6 +488,52 @@ const PowerPointPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 rounded border border-slate-600 bg-slate-950/60 p-1">
+            <button
+              type="button"
+              disabled={!!sending}
+              onClick={() => void sendNavCommand('prev')}
+              className="rounded bg-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-50"
+              title="Previous slide"
+            >
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={!!sending}
+              onClick={() => void sendNavCommand('next')}
+              className="rounded bg-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-50"
+              title="Next slide"
+            >
+              Next
+            </button>
+            <label className="flex items-center gap-1 pl-1 text-[11px] text-slate-400">
+              Go to
+              <input
+                type="number"
+                min={1}
+                max={session?.slideCount || undefined}
+                value={gotoValue}
+                onChange={(e) => setGotoValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void sendNavCommand('goto', Number(gotoValue));
+                  }
+                }}
+                className="w-14 rounded border border-slate-600 bg-slate-900 px-1.5 py-1 text-xs text-white"
+                placeholder={String(session?.currentIndex || 1)}
+              />
+              <button
+                type="button"
+                disabled={!!sending || !gotoValue}
+                onClick={() => void sendNavCommand('goto', Number(gotoValue))}
+                className="rounded bg-slate-700 px-2 py-1 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-50"
+              >
+                Go
+              </button>
+            </label>
+          </div>
           <span
             className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${
               session?.connected
